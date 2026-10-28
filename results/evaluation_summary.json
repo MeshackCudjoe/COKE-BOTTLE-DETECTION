@@ -1,0 +1,285 @@
+{
+  "dataset_total": 129,
+  "mean_latency_ms": 23.04,
+  "subsets": {
+    "train": {
+      "sample_count": 88,
+      "metrics": {
+        "cap_missing": {
+          "tp": 6,
+          "fp": 8,
+          "tn": 74,
+          "fn": 0,
+          "precision": 0.4286,
+          "recall": 1.0,
+          "f1": 0.6,
+          "accuracy": 0.9091,
+          "total": 88
+        },
+        "underfilled": {
+          "tp": 14,
+          "fp": 6,
+          "tn": 68,
+          "fn": 0,
+          "precision": 0.7,
+          "recall": 1.0,
+          "f1": 0.8235,
+          "accuracy": 0.9318,
+          "total": 88
+        },
+        "overfilled": {
+          "tp": 11,
+          "fp": 15,
+          "tn": 62,
+          "fn": 0,
+          "precision": 0.4231,
+          "recall": 1.0,
+          "f1": 0.5946,
+          "accuracy": 0.8295,
+          "total": 88
+        },
+        "no_label": {
+          "tp": 6,
+          "fp": 0,
+          "tn": 82,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "accuracy": 1.0,
+          "total": 88
+        },
+        "no_label_print": {
+          "tp": 6,
+          "fp": 14,
+          "tn": 68,
+          "fn": 0,
+          "precision": 0.3,
+          "recall": 1.0,
+          "f1": 0.4615,
+          "accuracy": 0.8409,
+          "total": 88
+        },
+        "label_not_straight": {
+          "tp": 6,
+          "fp": 28,
+          "tn": 54,
+          "fn": 0,
+          "precision": 0.1765,
+          "recall": 1.0,
+          "f1": 0.3,
+          "accuracy": 0.6818,
+          "total": 88
+        },
+        "deformed": {
+          "tp": 6,
+          "fp": 17,
+          "tn": 65,
+          "fn": 0,
+          "precision": 0.2609,
+          "recall": 1.0,
+          "f1": 0.4138,
+          "accuracy": 0.8068,
+          "total": 88
+        },
+        "overall_defect": {
+          "tp": 55,
+          "fp": 9,
+          "tn": 24,
+          "fn": 0,
+          "precision": 0.8594,
+          "recall": 1.0,
+          "f1": 0.9244,
+          "accuracy": 0.8977,
+          "total": 88
+        }
+      }
+    },
+    "test": {
+      "sample_count": 41,
+      "metrics": {
+        "cap_missing": {
+          "tp": 3,
+          "fp": 3,
+          "tn": 35,
+          "fn": 0,
+          "precision": 0.5,
+          "recall": 1.0,
+          "f1": 0.6667,
+          "accuracy": 0.9268,
+          "total": 41
+        },
+        "underfilled": {
+          "tp": 4,
+          "fp": 3,
+          "tn": 34,
+          "fn": 0,
+          "precision": 0.5714,
+          "recall": 1.0,
+          "f1": 0.7273,
+          "accuracy": 0.9268,
+          "total": 41
+        },
+        "overfilled": {
+          "tp": 7,
+          "fp": 7,
+          "tn": 27,
+          "fn": 0,
+          "precision": 0.5,
+          "recall": 1.0,
+          "f1": 0.6667,
+          "accuracy": 0.8293,
+          "total": 41
+        },
+        "no_label": {
+          "tp": 3,
+          "fp": 0,
+          "tn": 38,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "accuracy": 1.0,
+          "total": 41
+        },
+        "no_label_print": {
+          "tp": 3,
+          "fp": 8,
+          "tn": 30,
+          "fn": 0,
+          "precision": 0.2727,
+          "recall": 1.0,
+          "f1": 0.4286,
+          "accuracy": 0.8049,
+          "total": 41
+        },
+        "label_not_straight": {
+          "tp": 3,
+          "fp": 11,
+          "tn": 27,
+          "fn": 0,
+          "precision": 0.2143,
+          "recall": 1.0,
+          "f1": 0.3529,
+          "accuracy": 0.7317,
+          "total": 41
+        },
+        "deformed": {
+          "tp": 3,
+          "fp": 8,
+          "tn": 30,
+          "fn": 0,
+          "precision": 0.2727,
+          "recall": 1.0,
+          "f1": 0.4286,
+          "accuracy": 0.8049,
+          "total": 41
+        },
+        "overall_defect": {
+          "tp": 26,
+          "fp": 4,
+          "tn": 11,
+          "fn": 0,
+          "precision": 0.8667,
+          "recall": 1.0,
+          "f1": 0.9286,
+          "accuracy": 0.9024,
+          "total": 41
+        }
+      }
+    },
+    "all": {
+      "sample_count": 129,
+      "metrics": {
+        "cap_missing": {
+          "tp": 9,
+          "fp": 11,
+          "tn": 109,
+          "fn": 0,
+          "precision": 0.45,
+          "recall": 1.0,
+          "f1": 0.6207,
+          "accuracy": 0.9147,
+          "total": 129
+        },
+        "underfilled": {
+          "tp": 18,
+          "fp": 9,
+          "tn": 102,
+          "fn": 0,
+          "precision": 0.6667,
+          "recall": 1.0,
+          "f1": 0.8,
+          "accuracy": 0.9302,
+          "total": 129
+        },
+        "overfilled": {
+          "tp": 18,
+          "fp": 22,
+          "tn": 89,
+          "fn": 0,
+          "precision": 0.45,
+          "recall": 1.0,
+          "f1": 0.6207,
+          "accuracy": 0.8295,
+          "total": 129
+        },
+        "no_label": {
+          "tp": 9,
+          "fp": 0,
+          "tn": 120,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "accuracy": 1.0,
+          "total": 129
+        },
+        "no_label_print": {
+          "tp": 9,
+          "fp": 22,
+          "tn": 98,
+          "fn": 0,
+          "precision": 0.2903,
+          "recall": 1.0,
+          "f1": 0.45,
+          "accuracy": 0.8295,
+          "total": 129
+        },
+        "label_not_straight": {
+          "tp": 9,
+          "fp": 39,
+          "tn": 81,
+          "fn": 0,
+          "precision": 0.1875,
+          "recall": 1.0,
+          "f1": 0.3158,
+          "accuracy": 0.6977,
+          "total": 129
+        },
+        "deformed": {
+          "tp": 9,
+          "fp": 25,
+          "tn": 95,
+          "fn": 0,
+          "precision": 0.2647,
+          "recall": 1.0,
+          "f1": 0.4186,
+          "accuracy": 0.8062,
+          "total": 129
+        },
+        "overall_defect": {
+          "tp": 81,
+          "fp": 13,
+          "tn": 35,
+          "fn": 0,
+          "precision": 0.8617,
+          "recall": 1.0,
+          "f1": 0.9257,
+          "accuracy": 0.8992,
+          "total": 129
+        }
+      }
+    }
+  }
+}
