@@ -95,23 +95,25 @@ def load_default_config(config_path: str = "src/bottle_inspector/config.yaml") -
     return InspectorConfig.from_yaml(config_path)
 
 
-def draw_roi_overlays(image_rgb: np.ndarray, result, config: InspectorConfig) -> np.ndarray:
+def draw_roi_overlays(image_rgb: np.ndarray, result) -> np.ndarray:
     """Draw color-coded bounding boxes on the original image for each checked ROI."""
     overlay = image_rgb.copy()
 
     # Define ROIs and their fault status
     rois = [
-        ("Cap", config.cap.crop_window, result.cap.is_fault),
-        ("Fill", config.fill_level.crop_window, result.fill_level.is_fault),
-        ("Label", config.label.crop_window, result.label_present.is_fault),
-        ("Print", config.label_print.crop_window, result.label_print.is_fault),
-        ("Straight", config.label_straight.crop_window, result.label_straight.is_fault),
+        ("Cap", result.cap.roi, result.cap.is_fault),
+        ("Fill", result.fill_level.roi, result.fill_level.is_fault),
+        ("Label", result.label_present.roi, result.label_present.is_fault),
+        ("Print", result.label_print.roi, result.label_print.is_fault),
+        ("Straight", result.label_straight.roi, result.label_straight.is_fault),
     ]
 
     for name, bbox, is_fault in rois:
+        if bbox is None:
+            continue
         color = (244, 0, 9) if is_fault else (34, 139, 34)  # Red for fault, Green for normal
         x1, y1 = bbox.x, bbox.y
-        x2, y2 = bbox.x + bbox.w, bbox.y + bbox.h
+        x2, y2 = bbox.x + bbox.width, bbox.y + bbox.height
         cv2.rectangle(overlay, (x1, y1), (x2, y2), color, 2)
         cv2.putText(
             overlay,
@@ -127,36 +129,39 @@ def draw_roi_overlays(image_rgb: np.ndarray, result, config: InspectorConfig) ->
     return overlay
 
 
-def get_roi_visualizations(image_bgr: np.ndarray, config: InspectorConfig):
+def get_roi_visualizations(image_bgr: np.ndarray, result, config: InspectorConfig):
     """Generate intermediate debug crops/masks for visualization."""
+    crops = {}
     # Cap crop
-    c = config.cap.crop_window
-    cap_crop = cv2.cvtColor(image_bgr[c.y : c.y + c.h, c.x : c.x + c.w], cv2.COLOR_BGR2RGB)
+    c = result.cap.roi
+    if c and c.width > 0 and c.height > 0:
+        crops["Cap Crop"] = cv2.cvtColor(image_bgr[c.y : c.y + c.height, c.x : c.x + c.width], cv2.COLOR_BGR2RGB)
 
     # Fill crop & binary
-    f = config.fill_level.crop_window
-    fill_crop = image_bgr[f.y : f.y + f.h, f.x : f.x + f.w]
-    fill_gray = cv2.cvtColor(fill_crop, cv2.COLOR_BGR2GRAY)
-    _, fill_bin = cv2.threshold(fill_gray, config.fill_level.dark_pixel_threshold, 255, cv2.THRESH_BINARY_INV)
+    f = result.fill_level.roi
+    if f and f.width > 0 and f.height > 0:
+        fill_crop = image_bgr[f.y : f.y + f.height, f.x : f.x + f.width]
+        fill_gray = cv2.cvtColor(fill_crop, cv2.COLOR_BGR2GRAY)
+        _, fill_bin = cv2.threshold(fill_gray, config.fill_level.dark_pixel_max_val, 255, cv2.THRESH_BINARY_INV)
+        crops["Fill Mask"] = fill_bin
 
     # Label print crop & mask
-    lp = config.label_print.crop_window
-    lp_crop = image_bgr[lp.y : lp.y + lp.h, lp.x : lp.x + lp.w]
-    lp_gray = cv2.cvtColor(lp_crop, cv2.COLOR_BGR2GRAY)
-    _, lp_bin = cv2.threshold(lp_gray, config.label_print.intensity_threshold, 255, cv2.THRESH_BINARY)
+    lp = result.label_print.roi
+    if lp and lp.width > 0 and lp.height > 0:
+        lp_crop = image_bgr[lp.y : lp.y + lp.height, lp.x : lp.x + lp.width]
+        lp_gray = cv2.cvtColor(lp_crop, cv2.COLOR_BGR2GRAY)
+        _, lp_bin = cv2.threshold(lp_gray, config.label_print.dark_pixel_threshold, 255, cv2.THRESH_BINARY)
+        crops["Print Mask"] = lp_bin
 
     # Label straight green channel thresholded
-    ls = config.label_straight.crop_window
-    ls_crop = image_bgr[ls.y : ls.y + ls.h, ls.x : ls.x + ls.w]
-    ls_green = ls_crop[:, :, 1]
-    _, ls_bin = cv2.threshold(ls_green, config.label_straight.intensity_threshold, 255, cv2.THRESH_BINARY)
+    ls = result.label_straight.roi
+    if ls and ls.width > 0 and ls.height > 0:
+        ls_crop = image_bgr[ls.y : ls.y + ls.height, ls.x : ls.x + ls.width]
+        ls_green = ls_crop[:, :, 1]
+        _, ls_bin = cv2.threshold(ls_green, config.label_straight.binarize_threshold, 255, cv2.THRESH_BINARY)
+        crops["Straight Mask"] = ls_bin
 
-    return {
-        "Cap Crop": cap_crop,
-        "Fill Mask": fill_bin,
-        "Print Mask": lp_bin,
-        "Straight Mask": ls_bin,
-    }
+    return crops
 
 
 # -----------------------------------------------------------------------------
@@ -238,8 +243,8 @@ with tab_single:
     col_input, col_disp = st.columns([1, 2], gap="medium")
 
     with col_input:
-        st.subheader("1. Select or Upload Image")
-        input_mode = st.radio("Image Source", ["Sample Dataset", "Upload File"], horizontal=True)
+        st.subheader("1. Select or Capture Image")
+        input_mode = st.radio("Image Source", ["Sample Dataset", "Upload File", "📸 Live Webcam"], horizontal=True)
 
         selected_image_path = None
         uploaded_image_bytes = None
@@ -265,10 +270,21 @@ with tab_single:
                 selected_image_path = os.path.join(data_dir, selected_class, selected_name)
             else:
                 st.warning(f"No sample images found in data/{selected_class}")
-        else:
+        elif input_mode == "Upload File":
             uploaded_file = st.file_uploader("Upload Bottle Image", type=["jpg", "jpeg", "png"])
             if uploaded_file is not None:
                 uploaded_image_bytes = uploaded_file.read()
+        else:
+            st.info(
+                "💡 **Webcam Framing Guide:**\n\n"
+                "1. Place your Coca-Cola bottle upright in the center of the camera.\n"
+                "2. Hold it against a plain / light background.\n"
+                "3. Ensure the bottle fills the frame vertically (cap near top, label centered).\n"
+                "4. Click **Take Photo** below to run instant defect inspection!"
+            )
+            camera_file = st.camera_input("Capture Bottle from Webcam")
+            if camera_file is not None:
+                uploaded_image_bytes = camera_file.read()
 
     with col_disp:
         # Load image into numpy BGR array
@@ -280,9 +296,15 @@ with tab_single:
         elif uploaded_image_bytes:
             nparr = np.frombuffer(uploaded_image_bytes, np.uint8)
             img_bgr = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-            img_name = "Uploaded Bottle"
+            img_name = "Live Capture / Upload"
 
         if img_bgr is not None:
+            # Auto-resize to benchmark conveyor resolution (width=352, height=288) if needed
+            orig_h, orig_w = img_bgr.shape[:2]
+            if (orig_h, orig_w) != (288, 352):
+                img_bgr = cv2.resize(img_bgr, (352, 288), interpolation=cv2.INTER_AREA)
+                st.caption(f"ℹ️ Input image ({orig_w}x{orig_h}) automatically normalized to factory inspection resolution (352x288).")
+
             img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
             # Run inspection
             t0 = time.perf_counter()
@@ -300,7 +322,7 @@ with tab_single:
             st.write(f"⏱️ **Processing Latency:** `{dt_ms:.1f} ms` | **Checks Run:** 6 modular tests")
 
             # Image view with overlays
-            overlay_rgb = draw_roi_overlays(img_rgb, result, active_config)
+            overlay_rgb = draw_roi_overlays(img_rgb, result)
 
             view_mode = st.radio("Display View", ["Overlay Bounding Boxes", "Original Raw Image"], horizontal=True)
             display_img = overlay_rgb if view_mode == "Overlay Bounding Boxes" else img_rgb
@@ -308,7 +330,7 @@ with tab_single:
 
             # Intermediate ROIs
             st.markdown("### 🔬 Intermediate Diagnostic ROIs")
-            vis_crops = get_roi_visualizations(img_bgr, active_config)
+            vis_crops = get_roi_visualizations(img_bgr, result, active_config)
             r_cols = st.columns(4)
             for idx, (label, crop) in enumerate(vis_crops.items()):
                 with r_cols[idx]:
