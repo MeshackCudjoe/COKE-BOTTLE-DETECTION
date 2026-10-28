@@ -204,6 +204,20 @@ python calibrate.py --data-dir data --output config_calibrated.yaml
 
 Calculates optimal empirical decision boundaries based on labeled data distributions and produces `results/calibration_report.md`.
 
+### 7. Run Machine Learning Baseline Training
+
+```bash
+# Train Random Forest baseline with 5-fold cross validation
+python src/ml_baseline/train.py --model rf --splits 5
+
+# Or train SVM / MLP neural network baselines
+python src/ml_baseline/train.py --model svm
+python src/ml_baseline/train.py --model mlp
+```
+
+Outputs generated in `results/`:
+- `ml_baseline_rf.json`: Accuracy scores, 5-fold CV statistics, per-class F1 metrics, and inference benchmarks.
+
 ---
 
 ## 📊 Dataset Description
