@@ -1,0 +1,77 @@
+version: 2.0.0
+cap:
+  enabled: true
+  roi_factors:
+    height_ratio: 0.18
+    width_ratio: 0.33
+    x_offset_ratio: 0.333
+    y_start: 0
+  threshold_intensity_sum: 1123131.7
+  color_space: grayscale
+fill_level:
+  enabled: true
+  roi:
+    x_offset_ratio: 0.333
+    y_start: 60
+    width: 120
+    height: 115
+  dark_pixel_max_val: 150
+  underfilled_threshold: 1647.4
+  overfilled_threshold: 4737.4
+  color_space: grayscale
+label:
+  enabled: true
+  roi:
+    x_start: 100
+    y_start: 170
+    width: 125
+    height: 116
+  dark_pixel_threshold: 150
+  channel: red
+label_print:
+  enabled: true
+  roi:
+    x_start: 100
+    y_start: 170
+    width: 125
+    height: 116
+  dark_pixel_threshold: 200
+  min_print_ratio: 0.2778
+  channel: red
+preprocessing:
+  normalize_illumination: false
+  target_luminance: 140.0
+label_straight:
+  enabled: true
+  roi:
+    x_start: 120
+    y_start: 170
+    width: 125
+    height: 116
+  sub_crop:
+    x_start: 1
+    y_start: 1
+    width: 125
+    height: 25
+  binarize_threshold: 200
+  min_white_percentage: 11.53
+  channel: green
+deformed:
+  enabled: true
+  roi:
+    x_start: 100
+    y_start: 60
+    width: 140
+    height: 115
+  dark_threshold: 100
+  min_component_area: 1000
+  normal_ratio_min: 3.4
+  normal_ratio_max: 3.9
+  normal_area_min: 4000
+  deformed_ratio_min: 3.0
+  deformed_ratio_max: 3.9
+  deformed_area_max: 4000
+  hough_canny_low: 50
+  hough_canny_high: 150
+  hough_threshold: 20
+  channel: green
