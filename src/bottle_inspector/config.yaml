@@ -71,9 +71,16 @@ label_print:
   channel: "red"
 
 # ------------------------------------------------------------------------------
+# Preprocessing & Lighting Normalization (Optional)
+# ------------------------------------------------------------------------------
+preprocessing:
+  normalize_illumination: false
+  target_luminance: 140.0
+
+# ------------------------------------------------------------------------------
 # 5. Label Straightness Inspection (T6 / 5-LabelNotStraight)
 # Logic: Green channel crop of top label boundary. Threshold at 200.
-# Straight horizontal label has continuous white boundary (> 12% in top 25 rows).
+# Straight horizontal label has continuous white boundary (> 11.5% in top 25 rows).
 # Tilted/crooked label cuts through window, dropping white pixel percentage.
 # ------------------------------------------------------------------------------
 label_straight:
@@ -89,7 +96,7 @@ label_straight:
     width: 125
     height: 25
   binarize_threshold: 200
-  min_white_percentage: 12.0
+  min_white_percentage: 11.5
   channel: "green"
 
 # ------------------------------------------------------------------------------

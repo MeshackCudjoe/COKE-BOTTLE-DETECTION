@@ -10,6 +10,12 @@ import yaml
 
 
 @dataclass
+class PreprocessingConfig:
+    normalize_illumination: bool
+    target_luminance: float
+
+
+@dataclass
 class CapConfig:
     enabled: bool
     height_ratio: float
@@ -97,6 +103,7 @@ class DeformedConfig:
 class InspectorConfig:
     """Root configuration holding all sub-module settings."""
     version: str
+    preprocessing: PreprocessingConfig
     cap: CapConfig
     fill_level: FillLevelConfig
     label: LabelConfig
@@ -119,6 +126,12 @@ class InspectorConfig:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "InspectorConfig":
         """Construct typed InspectorConfig from dictionary."""
+        pre_data = data.get("preprocessing", {})
+        pre_cfg = PreprocessingConfig(
+            normalize_illumination=bool(pre_data.get("normalize_illumination", False)),
+            target_luminance=float(pre_data.get("target_luminance", 140.0)),
+        )
+
         cap_data = data["cap"]
         cap_roi = cap_data.get("roi_factors", {})
         cap_cfg = CapConfig(
@@ -212,6 +225,7 @@ class InspectorConfig:
 
         return cls(
             version=data.get("version", "2.0.0"),
+            preprocessing=pre_cfg,
             cap=cap_cfg,
             fill_level=fill_cfg,
             label=label_cfg,
