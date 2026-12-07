@@ -1,840 +1,1591 @@
 """
-Coca-Cola Bottle Quality Inspection System - High-Performance Interactive Dashboard
-Modernized industrial computer vision terminal with:
-1. Immersive Full-Screen / Viewfinder Camera Capture with HUD Alignment Guide
-2. Interactive Single Bottle Defect Diagnostics (Visual Bounding Boxes, Intermediate Binary Masks)
-3. One-Click Quick Sample Test Gallery across all 8 classes
-4. Live Dynamic Threshold Calibration & Presets
-5. Batch Quality Evaluation & Throughput Analytics
+Coke Bottle Detection System — Automated Quality Inspection and Fault Detection.
+Premium Industrial SaaS Interface featuring:
+- Navy (#172B4D) navigation & configuration sidebar with high-contrast white controls
+- Light slate (#F1F5F9) workspace with crisp white (#FFFFFF) elevated cards
+- Coca-Cola red (#E53945) primary actions & brand accents, Teal (#168C91) secondary highlights
+- Unified Bottle Inspection, Batch Evaluation, History & Analytics, and Methodology views
+- Strict 3-stage pipeline: Image Validation -> Bottle Presence Gate -> 7-Fault Inspection
 """
 
 from __future__ import annotations
 import os
 import sys
+import io
 import glob
 import time
-import io
-import pandas as pd
-import numpy as np
+from datetime import datetime
+from typing import Dict, Any, List, Optional, Tuple
 import cv2
-from PIL import Image
+import numpy as np
+import pandas as pd
 import streamlit as st
 
-# Ensure root is on python path
+# Ensure project root is on sys.path
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
-from src.bottle_inspector import BottleInspector, InspectorConfig
-from src.bottle_inspector.inspector import (
-    inspect_cap,
-    inspect_fill_level,
-    inspect_label_presence,
-    inspect_label_print,
-    inspect_label_straight,
-    inspect_deformed,
+from src.bottle_inspector import (
+    BottleInspector,
+    InspectorConfig,
+    InspectionResult,
+    InspectionVerdict,
+    FaultStatus,
+    prepare_canonical_image,
 )
 
 # -----------------------------------------------------------------------------
-# Page Configuration & Rich Aesthetics
+# Page Configuration
 # -----------------------------------------------------------------------------
 st.set_page_config(
-    page_title="Coca-Cola Bottle Quality Inspector | Industrial CV",
+    page_title="Coke Bottle Detection System | Quality Inspection",
     page_icon="🍾",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
-# Inject modern typography, sleek dark palette, glowing glassmorphism, and micro-animations
-st.markdown("""
-<style>
-    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap');
+# -----------------------------------------------------------------------------
+# Design System: Consistent Lucide SVG Icon Helper
+# -----------------------------------------------------------------------------
+LUCIDE_PATHS: Dict[str, str] = {
+    "check-circle": '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>',
+    "x-circle": '<circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/>',
+    "alert-triangle": '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
+    "minus-circle": '<circle cx="12" cy="12" r="10"/><line x1="8" y1="12" x2="16" y2="12"/>',
+    "scan": '<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/>',
+    "upload": '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
+    "camera": '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>',
+    "sliders": '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
+    "history": '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
+    "layers": '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>',
+    "shield-check": '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
+    "clock": '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+    "bar-chart": '<line x1="12" y1="20" x2="12" y2="10"/><line x1="18" y1="20" x2="18" y2="4"/><line x1="6" y1="20" x2="6" y2="16"/>',
+    "book-open": '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>',
+    "image": '<rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
+    "cpu": '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/>',
+}
 
-    html, body, [class*="css"] {
-        font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+
+def lucide_icon(name: str, color: str = "#172033", size: int = 18) -> str:
+    paths = LUCIDE_PATHS.get(name, LUCIDE_PATHS["scan"])
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" '
+        f'viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" '
+        f'stroke-linecap="round" stroke-linejoin="round" '
+        f'style="flex-shrink:0;vertical-align:middle;display:inline-block;">'
+        f"{paths}</svg>"
+    )
+
+
+# -----------------------------------------------------------------------------
+# Unified Design System CSS (Variables, Typography, Navy Sidebar, SaaS Cards)
+# -----------------------------------------------------------------------------
+st.markdown(
+    """
+<style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+    :root {
+        --navy: #172B4D;
+        --navy-dark: #0F1E38;
+        --navy-hover: #213B68;
+        --red: #E53945;
+        --red-hover: #CC2935;
+        --teal: #168C91;
+        --teal-soft: #E6F4F5;
+        --bg-page: #F1F5F9;
+        --bg-surface: #FFFFFF;
+        --text-primary: #172033;
+        --text-secondary: #64748B;
+        --border: #E2E8F0;
+        --pass: #16A34A;
+        --pass-bg: #ECFDF5;
+        --fail: #E53945;
+        --fail-bg: #FEF2F2;
+        --amber: #D97706;
+        --amber-bg: #FFFBEB;
+        --skip: #64748B;
+        --skip-bg: #F1F5F9;
     }
 
-    code, pre, .mono-text {
+    html, body, [class*="css"] {
+        font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        color: var(--text-primary);
+    }
+
+    code, pre, .mono {
         font-family: 'JetBrains Mono', monospace !important;
     }
 
-    /* Main Background & Ambient Glow */
-    .stApp {
-        background: radial-gradient(circle at 15% 15%, rgba(220, 20, 40, 0.08) 0%, transparent 40%),
-                    radial-gradient(circle at 85% 85%, rgba(0, 230, 118, 0.04) 0%, transparent 40%),
-                    #0B0E14;
-        color: #E6EDF3;
+    /* Main Workspace Canvas */
+    .stApp, [data-testid="stAppViewContainer"] {
+        background-color: var(--bg-page) !important;
+        color: var(--text-primary) !important;
     }
 
-    /* Header & Branding */
-    .brand-container {
+    header[data-testid="stHeader"] {
+        background-color: rgba(241, 245, 249, 0.85) !important;
+        backdrop-filter: blur(6px);
+    }
+
+    .main .block-container {
+        padding-top: 1.5rem;
+        padding-bottom: 2.5rem;
+        max-width: 1420px;
+    }
+
+    /* Ensure all standard text & widget labels in main area are crisp & high-contrast */
+    [data-testid="stAppViewContainer"] label,
+    [data-testid="stAppViewContainer"] [data-testid="stWidgetLabel"] p,
+    [data-testid="stAppViewContainer"] [data-testid="stRadio"] p,
+    [data-testid="stAppViewContainer"] [data-testid="stCheckbox"] p,
+    [data-testid="stAppViewContainer"] h1,
+    [data-testid="stAppViewContainer"] h2,
+    [data-testid="stAppViewContainer"] h3,
+    [data-testid="stAppViewContainer"] h4 {
+        color: var(--text-primary) !important;
+    }
+
+    /* =======================================================================
+       Sophisticated Primary Navy Sidebar (#172B4D)
+       ======================================================================= */
+    [data-testid="stSidebar"] {
+        background-color: var(--navy) !important;
+        border-right: 1px solid var(--navy-dark) !important;
+    }
+
+    [data-testid="stSidebar"] > div:first-child {
+        background-color: var(--navy) !important;
+        padding-top: 1rem;
+    }
+
+    /* High-contrast white text across all sidebar elements */
+    [data-testid="stSidebar"] p,
+    [data-testid="stSidebar"] span,
+    [data-testid="stSidebar"] label,
+    [data-testid="stSidebar"] div,
+    [data-testid="stSidebar"] [data-testid="stWidgetLabel"] p,
+    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p {
+        color: #F8FAFC !important;
+    }
+
+    [data-testid="stSidebar"] [data-testid="stCaptionContainer"] p {
+        color: #CBD5E1 !important;
+        font-size: 0.78rem !important;
+    }
+
+    /* Sidebar Brand Header */
+    .sb-brand {
         display: flex;
         align-items: center;
+        gap: 11px;
+        padding: 0.75rem 0.85rem;
+        background-color: rgba(255, 255, 255, 0.07);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 10px;
+        margin-bottom: 1.15rem;
+    }
+    .sb-brand-icon {
+        width: 36px;
+        height: 36px;
+        border-radius: 8px;
+        background-color: var(--red);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+    }
+    .sb-brand-title {
+        font-size: 0.94rem;
+        font-weight: 700;
+        color: #FFFFFF !important;
+        line-height: 1.2;
+    }
+    .sb-brand-sub {
+        font-size: 0.72rem;
+        color: #CBD5E1 !important;
+        margin-top: 2px;
+    }
+
+    .sb-section-label {
+        font-size: 0.70rem;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #94A3B8 !important;
+        margin: 0.9rem 0 0.45rem 0.15rem;
+    }
+
+    /* Sidebar Navigation Buttons */
+    [data-testid="stSidebar"] div.stButton > button[kind="primary"] {
+        background-color: var(--red) !important;
+        border: 1px solid var(--red) !important;
+        color: #FFFFFF !important;
+        font-weight: 600 !important;
+        border-radius: 8px !important;
+        justify-content: flex-start !important;
+        padding: 0.52rem 0.85rem !important;
+        box-shadow: 0 2px 6px rgba(229, 57, 69, 0.35) !important;
+    }
+    [data-testid="stSidebar"] div.stButton > button[kind="secondary"] {
+        background-color: rgba(255, 255, 255, 0.06) !important;
+        border: 1px solid rgba(255, 255, 255, 0.12) !important;
+        color: #F1F5F9 !important;
+        font-weight: 500 !important;
+        border-radius: 8px !important;
+        justify-content: flex-start !important;
+        padding: 0.52rem 0.85rem !important;
+        transition: all 0.15s ease !important;
+    }
+    [data-testid="stSidebar"] div.stButton > button[kind="secondary"]:hover {
+        background-color: rgba(22, 140, 145, 0.28) !important;
+        border-color: var(--teal) !important;
+        color: #FFFFFF !important;
+    }
+
+    /* Sidebar Controls Styling */
+    [data-testid="stSidebar"] [data-testid="stRadio"] > div {
+        background-color: rgba(255, 255, 255, 0.05);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 8px;
+        padding: 0.55rem 0.65rem;
+    }
+    [data-testid="stSidebar"] [data-testid="stCheckbox"] {
+        background-color: rgba(255, 255, 255, 0.05);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 8px;
+        padding: 0.45rem 0.65rem;
+    }
+    [data-testid="stSidebar"] hr {
+        border-color: rgba(255, 255, 255, 0.15) !important;
+        margin: 0.9rem 0 !important;
+    }
+
+    .sb-info-card {
+        background-color: rgba(15, 30, 56, 0.65);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 8px;
+        padding: 0.75rem 0.85rem;
+        font-size: 0.76rem;
+        line-height: 1.6;
+        color: #E2E8F0 !important;
+    }
+
+    /* =======================================================================
+       Main Dashboard Header
+       ======================================================================= */
+    .dash-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
         justify-content: space-between;
-        padding: 1.2rem 1.8rem;
-        background: rgba(22, 27, 34, 0.65);
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        border-radius: 16px;
-        backdrop-filter: blur(16px);
-        margin-bottom: 1.5rem;
-        box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+        gap: 12px;
+        padding: 1rem 1.4rem;
+        background-color: var(--bg-surface);
+        border: 1px solid var(--border);
+        border-left: 5px solid var(--red);
+        border-radius: 12px;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+        margin-bottom: 1rem;
     }
-    .brand-title {
-        font-size: 1.9rem;
-        font-weight: 800;
-        letter-spacing: -0.5px;
-        background: linear-gradient(135deg, #FFFFFF 30%, #FF6B6B 70%, #FE001A 100%);
-        -webkit-background-clip: text;
-        -webkit-text-fill-color: transparent;
+    .dash-header-left {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+    }
+    .dash-emblem {
+        width: 44px;
+        height: 44px;
+        border-radius: 10px;
+        background-color: #FEF2F2;
+        border: 1px solid #FECACA;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+    }
+    .dash-title {
+        font-size: 1.38rem;
+        font-weight: 700;
+        color: var(--text-primary);
         margin: 0;
+        letter-spacing: -0.02em;
+        line-height: 1.25;
     }
-    .brand-subtitle {
-        font-size: 0.88rem;
-        color: #8B949E;
-        margin-top: 0.25rem;
+    .dash-subtitle {
+        font-size: 0.86rem;
+        color: var(--text-secondary);
+        margin-top: 2px;
     }
-    .system-pill {
+    .dash-header-badges {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+    }
+    .pill-ready {
         display: inline-flex;
         align-items: center;
         gap: 6px;
-        background: rgba(254, 0, 26, 0.12);
-        color: #FF4D4D;
-        border: 1px solid rgba(254, 0, 26, 0.3);
-        padding: 0.35rem 0.85rem;
-        border-radius: 20px;
-        font-size: 0.75rem;
-        font-weight: 700;
-        letter-spacing: 0.8px;
-        text-transform: uppercase;
+        padding: 0.38rem 0.85rem;
+        border-radius: 999px;
+        font-size: 0.78rem;
+        font-weight: 600;
+        background-color: var(--teal-soft);
+        border: 1px solid #B2E0E2;
+        color: #0F666A;
     }
-
-    /* Status Badges */
-    .status-badge-pass {
-        background: linear-gradient(135deg, rgba(0, 230, 118, 0.15) 0%, rgba(0, 200, 83, 0.05) 100%);
-        color: #00E676;
-        padding: 0.8rem 1.6rem;
-        border-radius: 12px;
-        font-weight: 800;
-        font-size: 1.35rem;
-        border: 1px solid rgba(0, 230, 118, 0.35);
-        display: flex;
+    .pill-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background-color: var(--pass);
+    }
+    .pill-profile {
+        display: inline-flex;
         align-items: center;
-        gap: 12px;
-        box-shadow: 0 0 25px rgba(0, 230, 118, 0.15);
-        margin-bottom: 1rem;
-        animation: pulsePass 3s infinite alternate;
-    }
-    .status-badge-fail {
-        background: linear-gradient(135deg, rgba(255, 23, 68, 0.2) 0%, rgba(213, 0, 0, 0.08) 100%);
-        color: #FF1744;
-        padding: 0.8rem 1.6rem;
-        border-radius: 12px;
-        font-weight: 800;
-        font-size: 1.35rem;
-        border: 1px solid rgba(255, 23, 68, 0.4);
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        box-shadow: 0 0 30px rgba(255, 23, 68, 0.2);
-        margin-bottom: 1rem;
-        animation: pulseFail 2s infinite alternate;
+        gap: 5px;
+        padding: 0.38rem 0.8rem;
+        border-radius: 999px;
+        font-size: 0.76rem;
+        font-weight: 600;
+        background-color: #F8FAFC;
+        border: 1px solid var(--border);
+        color: var(--navy);
     }
 
-    @keyframes pulsePass {
-        0% { box-shadow: 0 0 15px rgba(0, 230, 118, 0.1); }
-        100% { box-shadow: 0 0 30px rgba(0, 230, 118, 0.3); }
-    }
-    @keyframes pulseFail {
-        0% { box-shadow: 0 0 18px rgba(255, 23, 68, 0.15); }
-        100% { box-shadow: 0 0 35px rgba(255, 23, 68, 0.4); }
-    }
-
-    /* Modern Card Container */
-    .glass-card {
-        background: rgba(22, 27, 34, 0.65);
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        border-radius: 14px;
-        padding: 1.2rem;
-        backdrop-filter: blur(12px);
-        margin-bottom: 1rem;
-        transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
-    }
-    .glass-card:hover {
-        border-color: rgba(254, 0, 26, 0.3);
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
-    }
-
-    /* Diagnostics KPI Chip */
-    .kpi-chip {
+    /* =======================================================================
+       6 Coordinated KPI Statistics Cards
+       ======================================================================= */
+    .kpi-card {
+        background-color: var(--bg-surface);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 0.85rem 1rem;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+        min-height: 104px;
         display: flex;
         flex-direction: column;
-        background: rgba(13, 17, 23, 0.6);
-        border: 1px solid rgba(255, 255, 255, 0.06);
-        padding: 0.8rem 1rem;
-        border-radius: 10px;
-        text-align: center;
+        justify-content: space-between;
     }
-    .kpi-chip-label {
-        font-size: 0.72rem;
-        color: #8B949E;
-        text-transform: uppercase;
+    .kpi-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+    }
+    .kpi-label {
+        font-size: 0.74rem;
         font-weight: 600;
-        letter-spacing: 0.5px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--text-secondary);
     }
-    .kpi-chip-val {
-        font-size: 1.4rem;
-        font-weight: 800;
-        color: #FFFFFF;
-        font-family: 'JetBrains Mono', monospace;
-    }
-
-    /* Camera Viewfinder Styling */
-    [data-testid="stCameraInput"] {
-        width: 100% !important;
-        background: rgba(13, 17, 23, 0.8) !important;
-        border-radius: 16px !important;
-        border: 2px solid rgba(254, 0, 26, 0.4) !important;
-        box-shadow: 0 0 30px rgba(254, 0, 26, 0.15) !important;
-        overflow: hidden !important;
-        padding: 0.5rem !important;
-    }
-    [data-testid="stCameraInput"] video {
-        border-radius: 12px !important;
-        width: 100% !important;
-        max-height: 580px !important;
-        object-fit: contain !important;
-    }
-    [data-testid="stCameraInput"] button {
-        background: linear-gradient(135deg, #FE001A 0%, #B70012 100%) !important;
-        color: white !important;
-        border: none !important;
-        border-radius: 10px !important;
-        font-weight: 700 !important;
-        letter-spacing: 0.5px !important;
-        padding: 0.6rem 1.4rem !important;
-        box-shadow: 0 4px 15px rgba(254, 0, 26, 0.4) !important;
-        transition: transform 0.15s ease !important;
-    }
-    [data-testid="stCameraInput"] button:hover {
-        transform: scale(1.02) !important;
-    }
-
-    /* HUD Reticle Overlay Banner */
-    .hud-banner {
-        background: linear-gradient(90deg, rgba(254, 0, 26, 0.15) 0%, rgba(0, 229, 255, 0.15) 100%);
-        border: 1px dashed rgba(255, 255, 255, 0.2);
-        border-radius: 12px;
-        padding: 0.8rem 1.2rem;
-        margin-bottom: 1rem;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-    }
-
-    /* Inspection Check Card */
-    .check-card {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 0.75rem 1rem;
-        background: rgba(13, 17, 23, 0.6);
+    .kpi-icon-badge {
+        width: 30px;
+        height: 30px;
         border-radius: 8px;
-        margin-bottom: 0.5rem;
-        border-left: 4px solid #30363D;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
     }
-    .check-card-pass {
-        border-left: 4px solid #00E676;
+    .kpi-value {
+        font-size: 1.48rem;
+        font-weight: 700;
+        color: var(--text-primary);
+        font-family: 'JetBrains Mono', monospace;
+        line-height: 1.2;
+        margin-top: 0.25rem;
     }
-    .check-card-fail {
-        border-left: 4px solid #FF1744;
-        background: rgba(255, 23, 68, 0.05);
+    .kpi-sub {
+        font-size: 0.74rem;
+        color: var(--text-secondary);
+        margin-top: 0.2rem;
+    }
+
+    /* =======================================================================
+       Top Horizontal Navigation Bar (.st-key-top_nav_bar)
+       ======================================================================= */
+    .st-key-top_nav_bar {
+        background-color: var(--bg-surface) !important;
+        border: 1px solid var(--border) !important;
+        border-radius: 12px !important;
+        padding: 0.45rem 0.55rem !important;
+        margin: 0.85rem 0 1.05rem 0 !important;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
+    }
+    /* Active Nav Tab */
+    .st-key-top_nav_bar button[kind="primary"] {
+        background-color: var(--navy) !important;
+        border: 1px solid var(--navy) !important;
+        border-bottom: 3px solid var(--red) !important;
+        color: #FFFFFF !important;
+        font-weight: 600 !important;
+        border-radius: 8px !important;
+    }
+    /* Inactive Nav Tab (crisp readable dark text, never faded) */
+    .st-key-top_nav_bar button[kind="secondary"] {
+        background-color: #F8FAFC !important;
+        border: 1px solid var(--border) !important;
+        color: var(--text-primary) !important;
+        font-weight: 500 !important;
+        border-radius: 8px !important;
+    }
+    .st-key-top_nav_bar button[kind="secondary"]:hover {
+        background-color: var(--teal-soft) !important;
+        border-color: var(--teal) !important;
+        color: #0F666A !important;
+    }
+
+    /* Elevated White Cards for st.container(border=True) */
+    [data-testid="stAppViewContainer"] .main [data-testid="stVerticalBlockBorderWrapper"] {
+        background-color: var(--bg-surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+    }
+
+    /* =======================================================================
+       Main Workspace Action Buttons & Containers
+       ======================================================================= */
+    [data-testid="stAppViewContainer"] .main div.stButton > button[kind="primary"] {
+        background-color: var(--red);
+        border: 1px solid var(--red);
+        color: #FFFFFF;
+        font-weight: 600;
+        border-radius: 8px;
+        padding: 0.5rem 1rem;
+        transition: background-color 0.15s ease;
+    }
+    [data-testid="stAppViewContainer"] .main div.stButton > button[kind="primary"]:hover {
+        background-color: var(--red-hover);
+        border-color: var(--red-hover);
+        color: #FFFFFF;
+    }
+    [data-testid="stAppViewContainer"] .main div.stButton > button[kind="secondary"] {
+        background-color: var(--bg-surface);
+        border: 1px solid #CBD5E1;
+        color: var(--text-primary);
+        font-weight: 600;
+        border-radius: 8px;
+    }
+    [data-testid="stAppViewContainer"] .main div.stButton > button[kind="secondary"]:hover {
+        border-color: var(--teal);
+        color: var(--teal);
+        background-color: var(--teal-soft);
+    }
+
+    /* White Content Surface Cards */
+    .surface-card {
+        background-color: var(--bg-surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 1rem 1.2rem;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+        margin-bottom: 1rem;
+    }
+    .card-header-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding-bottom: 0.65rem;
+        margin-bottom: 0.85rem;
+        border-bottom: 1px solid var(--border);
+    }
+    .card-header-title {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 0.96rem;
+        font-weight: 700;
+        color: var(--text-primary);
+    }
+
+    /* Styled File Uploader Dropzone */
+    .upload-banner {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        background-color: #F8FAFC;
+        border: 1px solid var(--border);
+        border-left: 4px solid var(--teal);
+        border-radius: 8px;
+        padding: 0.7rem 0.95rem;
+        margin-bottom: 0.65rem;
+    }
+    [data-testid="stFileUploaderDropzone"] {
+        background-color: #F8FAFC !important;
+        border: 2px dashed #CBD5E1 !important;
+        border-radius: 10px !important;
+        padding: 1rem !important;
+    }
+    [data-testid="stFileUploaderDropzone"]:hover {
+        border-color: var(--teal) !important;
+        background-color: var(--teal-soft) !important;
+    }
+    [data-testid="stFileUploaderDropzone"] * {
+        color: var(--text-primary) !important;
+    }
+    [data-testid="stFileUploaderDropzone"] small {
+        color: var(--text-secondary) !important;
+    }
+    [data-testid="stFileUploaderDropzone"] button {
+        background-color: var(--navy) !important;
+        color: #FFFFFF !important;
+        border: none !important;
+        border-radius: 6px !important;
+        font-weight: 600 !important;
+    }
+
+    /* Prominent Verdict Banners */
+    .verdict-box {
+        display: flex;
+        align-items: flex-start;
+        gap: 14px;
+        padding: 1rem 1.25rem;
+        border-radius: 10px;
+        border: 1px solid;
+        margin: 0.5rem 0 0.9rem 0;
+        background-color: var(--bg-surface);
+    }
+    .verdict-pass {
+        background-color: var(--pass-bg);
+        border-color: #86EFAC;
+        border-left: 5px solid var(--pass);
+        color: #14532D;
+    }
+    .verdict-fail {
+        background-color: var(--fail-bg);
+        border-color: #FCA5A5;
+        border-left: 5px solid var(--fail);
+        color: #7F1D1D;
+    }
+    .verdict-uncertain {
+        background-color: var(--amber-bg);
+        border-color: #FCD34D;
+        border-left: 5px solid var(--amber);
+        color: #78350F;
+    }
+    .verdict-nobottle {
+        background-color: var(--fail-bg);
+        border-color: #FCA5A5;
+        border-left: 5px solid var(--fail);
+        color: #7F1D1D;
+    }
+    .verdict-title {
+        font-size: 1.08rem;
+        font-weight: 700;
+        line-height: 1.3;
+    }
+    .verdict-desc {
+        font-size: 0.86rem;
+        margin-top: 3px;
+    }
+
+    /* Diagnostic Checkpoint Cards (2-column compact layout) */
+    .diag-card {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 0.85rem 1rem;
+        background-color: var(--bg-surface);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        margin-bottom: 0.65rem;
+        min-height: 106px;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+    }
+    .diag-pass { border-left: 4px solid var(--pass); }
+    .diag-fail { border-left: 4px solid var(--fail); background-color: #FFFDFD; }
+    .diag-uncertain { border-left: 4px solid var(--amber); background-color: #FFFDF7; }
+    .diag-skipped { border-left: 4px solid #94A3B8; background-color: #F8FAFC; }
+
+    .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 0.22rem 0.6rem;
+        border-radius: 6px;
+        font-size: 0.74rem;
+        font-weight: 700;
+        white-space: nowrap;
+    }
+    .badge-pass { background-color: #DCFCE7; color: #166534; }
+    .badge-fail { background-color: #FEE2E2; color: #991B1B; }
+    .badge-uncertain { background-color: #FEF3C7; color: #92400E; }
+    .badge-skipped { background-color: #E2E8F0; color: #334155; }
+
+    /* Legend Chips */
+    .legend-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: center;
+    }
+    .legend-chip {
+        font-size: 0.72rem;
+        font-weight: 600;
+        padding: 2px 8px;
+        border-radius: 999px;
+        border: 1px solid;
+    }
+
+    /* Ensure inputs & selectboxes in main area are crisp white on #F1F5F9 */
+    [data-testid="stAppViewContainer"] .main [data-baseweb="select"] > div,
+    [data-testid="stAppViewContainer"] .main [data-baseweb="input"] > div {
+        background-color: var(--bg-surface) !important;
+        border-color: #CBD5E1 !important;
+        color: var(--text-primary) !important;
+    }
+
+    /* Clean white card look for Streamlit Expanders & Metrics */
+    [data-testid="stExpander"] {
+        background-color: var(--bg-surface) !important;
+        border: 1px solid var(--border) !important;
+        border-radius: 10px !important;
+    }
+    [data-testid="stMetric"] {
+        background-color: var(--bg-surface);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 0.75rem 0.9rem;
     }
 </style>
-""", unsafe_allow_html=True)
+""",
+    unsafe_allow_html=True,
+)
 
 
 # -----------------------------------------------------------------------------
-# Configuration Loader
+# Session State Initialization
+# -----------------------------------------------------------------------------
+PAGES: List[Tuple[str, str]] = [
+    ("Bottle Inspection", "scan"),
+    ("Batch Evaluation", "bar-chart"),
+    ("History & Analytics", "history"),
+    ("Methodology & Architecture", "book-open"),
+]
+
+if "active_page" not in st.session_state:
+    st.session_state["active_page"] = "Bottle Inspection"
+if "inspection_history" not in st.session_state:
+    st.session_state["inspection_history"] = []
+if "last_result" not in st.session_state:
+    st.session_state["last_result"] = None
+if "last_input_rgb" not in st.session_state:
+    st.session_state["last_input_rgb"] = None
+if "last_annotated_rgb" not in st.session_state:
+    st.session_state["last_annotated_rgb"] = None
+if "last_source_name" not in st.session_state:
+    st.session_state["last_source_name"] = ""
+if "last_orig_shape" not in st.session_state:
+    st.session_state["last_orig_shape"] = ""
+if "uploader_nonce" not in st.session_state:
+    st.session_state["uploader_nonce"] = 0
+
+
+def set_page(page_name: str) -> None:
+    st.session_state["active_page"] = page_name
+
+
+# -----------------------------------------------------------------------------
+# Cached Config & Inspection Helpers (Preserved Backend Logic)
 # -----------------------------------------------------------------------------
 @st.cache_resource
-def load_default_config(config_path: str = "src/bottle_inspector/config.yaml") -> InspectorConfig:
+def load_config(config_path: str) -> InspectorConfig:
     return InspectorConfig.from_yaml(config_path)
 
 
-# -----------------------------------------------------------------------------
-# Visual Overlays & HUD Drawing
-# -----------------------------------------------------------------------------
-def draw_roi_overlays(image_rgb: np.ndarray, result) -> np.ndarray:
-    """Draw color-coded bounding boxes and HUD reticles on the image."""
-    overlay = image_rgb.copy()
-
-    rois = [
-        ("Cap [T1]", result.cap.roi, result.cap.is_fault),
-        ("Fill [T2/T3]", result.fill_level.roi, result.fill_level.is_fault),
-        ("Label [T4]", result.label_present.roi, result.label_present.is_fault),
-        ("Print [T5]", result.label_print.roi, result.label_print.is_fault),
-        ("Straight [T6]", result.label_straight.roi, result.label_straight.is_fault),
-    ]
-
-    for name, bbox, is_fault in rois:
-        if bbox is None:
-            continue
-        # Neon red (fault) or neon green (pass)
-        color = (255, 23, 68) if is_fault else (0, 230, 118)
-        x1, y1 = bbox.x, bbox.y
-        x2, y2 = bbox.x + bbox.width, bbox.y + bbox.height
-
-        # Draw tech corner brackets (HUD aesthetic)
-        cv2.rectangle(overlay, (x1, y1), (x2, y2), color, 2)
-        corner_len = min(12, bbox.width // 4, bbox.height // 4)
-        cv2.line(overlay, (x1, y1), (x1 + corner_len, y1), (255, 255, 255), 2)
-        cv2.line(overlay, (x1, y1), (x1, y1 + corner_len), (255, 255, 255), 2)
-        cv2.line(overlay, (x2, y2), (x2 - corner_len, y2), (255, 255, 255), 2)
-        cv2.line(overlay, (x2, y2), (x2, y2 - corner_len), (255, 255, 255), 2)
-
-        # Label tag
-        tag_text = f"{name}: {'FAIL' if is_fault else 'OK'}"
-        cv2.putText(
-            overlay,
-            tag_text,
-            (x1, max(y1 - 6, 14)),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.42,
-            color,
-            1,
-            cv2.LINE_AA,
-        )
-
-    return overlay
-
-
-def draw_hud_alignment_guide(target_shape: tuple = (288, 352, 3)) -> np.ndarray:
-    """Generate a high-tech synthetic alignment reticle guide for bottle positioning."""
-    h, w = target_shape[:2]
-    guide = np.zeros((h, w, 3), dtype=np.uint8)
-
-    # Ambient grid
-    for y in range(0, h, 40):
-        cv2.line(guide, (0, y), (w, y), (20, 26, 35), 1)
-    for x in range(0, w, 40):
-        cv2.line(guide, (x, 0), (x, h), (20, 26, 35), 1)
-
-    # Central alignment axis
-    cv2.line(guide, (w // 2, 0), (w // 2, h), (40, 50, 70), 1, cv2.LINE_AA)
-
-    # Cap alignment target box
-    cv2.rectangle(guide, (116, 0), (232, 52), (0, 229, 255), 1)
-    cv2.putText(guide, "CAP TARGET (TOP)", (120, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 229, 255), 1)
-
-    # Fill line range
-    cv2.line(guide, (117, 95), (237, 95), (255, 171, 0), 1)
-    cv2.line(guide, (117, 140), (237, 140), (255, 171, 0), 1)
-    cv2.putText(guide, "FILL MENISCUS ZONE", (120, 120), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (255, 171, 0), 1)
-
-    # Label target box
-    cv2.rectangle(guide, (100, 170), (270, 240), (255, 64, 129), 1)
-    cv2.putText(guide, "LABEL ZONE (CENTER)", (120, 205), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (255, 64, 129), 1)
-
-    # Outer bottle silhouette reference
-    pts = np.array([[120, 10], [232, 10], [240, 60], [260, 160], [260, 275], [92, 275], [92, 160], [112, 60]], np.int32)
-    cv2.polylines(guide, [pts], isClosed=True, color=(60, 75, 100), thickness=1)
-
-    return guide
-
-
-def get_roi_visualizations(image_bgr: np.ndarray, result, config: InspectorConfig):
-    """Generate intermediate debug crops/masks for visualization."""
-    crops = {}
-    # Cap crop
-    c = result.cap.roi
-    if c and c.width > 0 and c.height > 0:
-        crops["Cap Neck ROI"] = cv2.cvtColor(image_bgr[c.y : c.y + c.height, c.x : c.x + c.width], cv2.COLOR_BGR2RGB)
-
-    # Fill crop & binary
-    f = result.fill_level.roi
-    if f and f.width > 0 and f.height > 0:
-        fill_crop = image_bgr[f.y : f.y + f.height, f.x : f.x + f.width]
-        fill_gray = cv2.cvtColor(fill_crop, cv2.COLOR_BGR2GRAY)
-        _, fill_bin = cv2.threshold(fill_gray, config.fill_level.dark_pixel_max_val, 255, cv2.THRESH_BINARY_INV)
-        crops["Fill Dark Mask"] = fill_bin
-
-    # Label print crop & mask
-    lp = result.label_print.roi
-    if lp and lp.width > 0 and lp.height > 0:
-        lp_crop = image_bgr[lp.y : lp.y + lp.height, lp.x : lp.x + lp.width]
-        lp_gray = cv2.cvtColor(lp_crop, cv2.COLOR_BGR2GRAY)
-        _, lp_bin = cv2.threshold(lp_gray, config.label_print.dark_pixel_threshold, 255, cv2.THRESH_BINARY)
-        crops["Logo Print Mask"] = lp_bin
-
-    # Label straight green channel thresholded
-    ls = result.label_straight.roi
-    if ls and ls.width > 0 and ls.height > 0:
-        ls_crop = image_bgr[ls.y : ls.y + ls.height, ls.x : ls.x + ls.width]
-        ls_green = ls_crop[:, :, 1]
-        _, ls_bin = cv2.threshold(ls_green, config.label_straight.binarize_threshold, 255, cv2.THRESH_BINARY)
-        crops["Straight Edge Mask"] = ls_bin
-
-    return crops
-
-
-# -----------------------------------------------------------------------------
-# Sidebar Configuration & Dynamic Tuning
-# -----------------------------------------------------------------------------
-with st.sidebar:
-    st.markdown("""
-    <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 1rem;">
-        <span style="font-size: 1.6rem;">⚙️</span>
-        <span style="font-size: 1.2rem; font-weight: 700; color: #FFFFFF;">System Control</span>
-    </div>
-    """, unsafe_allow_html=True)
-
-    config_source = st.radio(
-        "Threshold Profile:",
-        ["Default Factory (config.yaml)", "Auto-Calibrated (config_calibrated.yaml)", "🎛️ Manual Threshold Tuning"],
-        index=0,
+def record_inspection(source_name: str, res: InspectionResult) -> None:
+    """Append an actual inspection result to session history."""
+    bd = res.bottle_detection
+    st.session_state["inspection_history"].insert(
+        0,
+        {
+            "Timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "Source": source_name,
+            "Bottle Detected": "Yes" if (bd and bd.is_present) else (bd.status.value if bd else "No"),
+            "Bottle Conf": f"{bd.confidence:.0%}" if bd else "0%",
+            "Verdict": res.overall_verdict.value,
+            "Defects Detected": ", ".join(res.faults_detected) if res.faults_detected else "None",
+            "Defect Count": len(res.faults_detected),
+            "Latency (ms)": round(res.execution_time_ms, 2),
+            "Cap": res.cap.status.value,
+            "Fill": res.fill_level.status.value,
+            "Label": res.label_present.status.value,
+            "Print": res.label_print.status.value,
+            "Straight": res.label_straight.status.value,
+            "Deformed": res.deformed.status.value,
+        },
     )
 
-    if config_source == "Auto-Calibrated (config_calibrated.yaml)" and os.path.exists("config_calibrated.yaml"):
-        active_config = InspectorConfig.from_yaml("config_calibrated.yaml")
-        st.success("Loaded auto-calibrated optimal thresholds")
+
+def get_intermediate_masks(
+    canonical_rgb: np.ndarray, result: InspectionResult, config: InspectorConfig
+) -> Dict[str, np.ndarray]:
+    """Extract intermediate ROI masks strictly when a bottle was inspected."""
+    masks: Dict[str, np.ndarray] = {}
+    if result.overall_verdict in (
+        InspectionVerdict.NO_BOTTLE_DETECTED,
+        InspectionVerdict.INVALID_IMAGE,
+    ):
+        return masks
+
+    c = result.cap.roi
+    if c and c.width > 0 and c.height > 0:
+        masks["Cap Neck ROI"] = canonical_rgb[c.y : c.y + c.height, c.x : c.x + c.width]
+
+    f = result.fill_level.roi
+    if f and f.width > 0 and f.height > 0:
+        fill_crop = canonical_rgb[f.y : f.y + f.height, f.x : f.x + f.width]
+        fill_gray = cv2.cvtColor(fill_crop, cv2.COLOR_RGB2GRAY)
+        _, fill_bin = cv2.threshold(fill_gray, config.fill_level.dark_pixel_max_val, 255, cv2.THRESH_BINARY_INV)
+        masks["Fill Meniscus Mask"] = fill_bin
+
+    lp = result.label_print.roi
+    if lp and lp.width > 0 and lp.height > 0:
+        lp_crop = canonical_rgb[lp.y : lp.y + lp.height, lp.x : lp.x + lp.width]
+        lp_green = lp_crop[:, :, 1]
+        _, lp_bin = cv2.threshold(lp_green, config.label_print.dark_pixel_threshold, 255, cv2.THRESH_BINARY_INV)
+        masks["Print Contrast (Green)"] = lp_bin
+
+    ls = result.label_straight.roi
+    if ls and ls.width > 0 and ls.height > 0:
+        ls_crop = canonical_rgb[ls.y : ls.y + ls.height, ls.x : ls.x + ls.width]
+        ls_green = ls_crop[:, :, 1]
+        _, ls_bin = cv2.threshold(ls_green, config.label_straight.binarize_threshold, 255, cv2.THRESH_BINARY)
+        masks["Label Border Strip"] = ls_bin
+
+    return masks
+
+
+def status_style(status: FaultStatus) -> Tuple[str, str, str]:
+    """Return (card_css_class, badge_css_class, icon_html) for a FaultStatus."""
+    if status == FaultStatus.PASS:
+        return "diag-pass", "badge-pass", lucide_icon("check-circle", "#166534", 14)
+    if status == FaultStatus.FAIL:
+        return "diag-fail", "badge-fail", lucide_icon("x-circle", "#991B1B", 14)
+    if status == FaultStatus.UNCERTAIN:
+        return "diag-uncertain", "badge-uncertain", lucide_icon("alert-triangle", "#92400E", 14)
+    return "diag-skipped", "badge-skipped", lucide_icon("minus-circle", "#334155", 14)
+
+
+def render_verdict_banner(result: InspectionResult) -> None:
+    """Display the prominent overall verdict banner and per-check summary strip."""
+    v = result.overall_verdict
+    if v == InspectionVerdict.PASS:
+        css, icon_name, icon_col = "verdict-pass", "check-circle", "#16A34A"
+        headline = "PASS — Conforming Coca-Cola Bottle"
+    elif v == InspectionVerdict.FAIL:
+        css, icon_name, icon_col = "verdict-fail", "x-circle", "#E53945"
+        headline = f"FAIL — Defects Detected ({', '.join(result.faults_detected)})"
+    elif v == InspectionVerdict.UNCERTAIN:
+        css, icon_name, icon_col = "verdict-uncertain", "alert-triangle", "#D97706"
+        headline = "UNCERTAIN — Manual Verification Required"
+    elif v == InspectionVerdict.NO_BOTTLE_DETECTED:
+        css, icon_name, icon_col = "verdict-nobottle", "x-circle", "#E53945"
+        headline = "NO COCA-COLA BOTTLE DETECTED — Inspection Halted"
     else:
-        active_config = load_default_config()
+        css, icon_name, icon_col = "verdict-nobottle", "alert-triangle", "#E53945"
+        headline = "INVALID IMAGE — Inspection Blocked"
 
-    if config_source == "🎛️ Manual Threshold Tuning":
-        st.markdown("---")
-        st.markdown("#### Dynamic Parameter Override")
-        cap_thresh = st.slider(
-            "Cap Intensity Cutoff",
-            min_value=500000.0,
-            max_value=2000000.0,
-            value=float(active_config.cap.threshold_intensity_sum),
-            step=25000.0,
-        )
-        under_thresh = st.slider(
-            "Underfilled Min Pixels",
-            min_value=500,
-            max_value=4000,
-            value=int(active_config.fill_level.underfilled_threshold),
-            step=100,
-        )
-        over_thresh = st.slider(
-            "Overfilled Max Pixels",
-            min_value=4000,
-            max_value=7000,
-            value=int(active_config.fill_level.overfilled_threshold),
-            step=100,
-        )
-        print_thresh = st.slider(
-            "Min Logo Print Ratio",
-            min_value=0.05,
-            max_value=0.60,
-            value=float(active_config.label_print.min_print_ratio),
-            step=0.01,
-        )
-        straight_thresh = st.slider(
-            "Min Label Straight White %",
-            min_value=5.0,
-            max_value=25.0,
-            value=float(active_config.label_straight.min_white_percentage),
-            step=0.5,
-        )
-
-        active_config.cap.threshold_intensity_sum = cap_thresh
-        active_config.fill_level.underfilled_threshold = under_thresh
-        active_config.fill_level.overfilled_threshold = over_thresh
-        active_config.label_print.min_print_ratio = print_thresh
-        active_config.label_straight.min_white_percentage = straight_thresh
-
-    st.markdown("---")
-    st.markdown("""
-    <div style="font-size: 0.8rem; color: #8B949E; line-height: 1.5;">
-        <b>Engine:</b> OpenCV 4.8 + NumPy + SciPy<br>
-        <b>Target Standard:</b> 352 × 288 px @ ~65 FPS<br>
-        <b>Attribution:</b> Prem Prasad et al. (2019)
-    </div>
-    """, unsafe_allow_html=True)
-
-inspector = BottleInspector(active_config)
-
-
-# -----------------------------------------------------------------------------
-# Top Branding Banner
-# -----------------------------------------------------------------------------
-st.markdown("""
-<div class="brand-container">
-    <div>
-        <h1 class="brand-title">COCA-COLA QUALITY VISION TERMINAL</h1>
-        <div class="brand-subtitle">Automated High-Speed Classical Vision Pipeline for Bottling Defect Inspection</div>
-    </div>
-    <div style="display: flex; gap: 10px; align-items: center;">
-        <span class="system-pill">LIVE ENGINE ACTIVE</span>
-        <span class="system-pill" style="color: #00E5FF; border-color: rgba(0, 229, 255, 0.3); background: rgba(0, 229, 255, 0.1);">6 CHECKS ENABLED</span>
-    </div>
-</div>
-""", unsafe_allow_html=True)
-
-# -----------------------------------------------------------------------------
-# Main Tabs
-# -----------------------------------------------------------------------------
-tab_camera, tab_samples, tab_batch, tab_arch = st.tabs([
-    "📸 Live Camera & Viewfinder",
-    "🔍 Sample Dataset Inspection",
-    "📊 Batch Quality Analytics",
-    "📖 Vision Architecture",
-])
-
-
-# =============================================================================
-# TAB 1: Live Camera & Full-Screen Viewfinder
-# =============================================================================
-with tab_camera:
-    st.markdown("""
-    <div class="hud-banner">
-        <div>
-            <b style="color: #FFFFFF; font-size: 1.05rem;">🎯 Optical Inspection Viewfinder</b><br>
-            <span style="color: #8B949E; font-size: 0.85rem;">Hold the Coca-Cola bottle upright in the center against a light background, filling the frame from top to bottom.</span>
+    st.markdown(
+        f"""
+        <div class="verdict-box {css}">
+            {lucide_icon(icon_name, icon_col, 24)}
+            <div>
+                <div class="verdict-title">{headline}</div>
+                <div class="verdict-desc">{result.verdict_reason} &bull; Processed in <b>{result.execution_time_ms:.1f} ms</b></div>
+            </div>
         </div>
-        <div style="display: flex; gap: 8px;">
-            <span class="system-pill" style="color: #00E676; border-color: rgba(0,230,118,0.3); background: rgba(0,230,118,0.1);">CAMERA READY</span>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+        """,
+        unsafe_allow_html=True,
+    )
 
-    # Layout toggle: Full-Width Immersive Viewfinder vs Side-by-Side View
-    col_view_opt, col_guide_opt = st.columns([1, 1])
-    with col_view_opt:
-        view_mode = st.radio(
-            "Camera Viewport Mode:",
-            ["🖥️ Full-Width Viewfinder (Expansive)", "◫ Side-by-Side Terminal"],
-            horizontal=True,
+    summary_cols = st.columns(7)
+    bd = result.bottle_detection
+    bd_label = bd.status.value if bd else "N/A"
+    bd_status = (
+        FaultStatus.PASS
+        if (bd and bd.is_present)
+        else (FaultStatus.UNCERTAIN if (bd and bd.status.value == "UNCERTAIN") else FaultStatus.FAIL)
+    )
+    items = [
+        ("Bottle Gate", bd_label, bd_status),
+        ("Cap", result.cap.status.value, result.cap.status),
+        ("Fill Level", result.fill_level.status.value, result.fill_level.status),
+        ("Label", result.label_present.status.value, result.label_present.status),
+        ("Print", result.label_print.status.value, result.label_print.status),
+        ("Straightness", result.label_straight.status.value, result.label_straight.status),
+        ("Deformation", result.deformed.status.value, result.deformed.status),
+    ]
+    for col, (lbl, txt, st_val) in zip(summary_cols, items):
+        _, badge_cls, icon_svg = status_style(st_val)
+        col.markdown(
+            f'<div style="background:#FFFFFF; border:1px solid #E2E8F0; border-radius:8px; padding:0.5rem 0.4rem; text-align:center;">'
+            f'<div style="font-size:0.71rem; font-weight:600; color:#64748B; margin-bottom:4px;">{lbl}</div>'
+            f'<span class="badge {badge_cls}">{icon_svg} {txt}</span></div>',
+            unsafe_allow_html=True,
         )
-    with col_guide_opt:
-        show_guide = st.checkbox("Show HUD Target Alignment Reticle Guide", value=True)
 
-    if show_guide:
-        with st.expander("📐 Viewfinder Bottle Alignment Overlay Guide", expanded=False):
-            guide_img = draw_hud_alignment_guide()
-            st.image(guide_img, caption="Align bottle with target zones: Cap at Top, Fill Meniscus in Orange Zone, Label in Pink Zone", use_container_width=True)
 
-    captured_image_bytes = None
+def render_diagnostic_breakdown(result: InspectionResult) -> None:
+    """Render all inspection checkpoints in a compact, scannable 2-column grid."""
+    checks_meta = [
+        ("Cap Presence (T1)", result.cap, "Upper neck closure intensity sum"),
+        ("Fill Level (T2 / T3)", result.fill_level, "Meniscus dark pixel count [min .. max]"),
+        ("Label Presence (T4)", result.label_present, "Red channel body dark pixel ratio"),
+        ("Label Print Quality (T5)", result.label_print, "Green channel contrast print ratio"),
+        ("Label Straightness (T6)", result.label_straight, "Upper label border peak horizontal white %"),
+        ("Bottle Geometry (T7)", result.deformed, "Contour aspect ratio & Hough shoulder angle"),
+    ]
 
-    if view_mode == "🖥️ Full-Width Viewfinder (Expansive)":
-        # Full width layout
-        camera_file = st.camera_input("Capture Coca-Cola Bottle for Inspection", key="cam_full")
-        if camera_file is not None:
-            captured_image_bytes = camera_file.read()
-    else:
-        # Split layout
-        c_cam, c_prev = st.columns([1, 1], gap="large")
-        with c_cam:
-            camera_file = st.camera_input("Capture Bottle", key="cam_split")
-            if camera_file is not None:
-                captured_image_bytes = camera_file.read()
-        with c_prev:
-            if captured_image_bytes is None:
-                st.info("💡 Position your Coke bottle in front of the camera on the left and click **Take Photo** to execute real-time inspection.")
-                st.image(draw_hud_alignment_guide(), caption="Reference Alignment Blueprint", use_container_width=True)
-
-    # Process captured camera image
-    if captured_image_bytes is not None:
-        st.markdown("---")
-        st.markdown("### 🔬 Optical Inspection Results")
-
-        nparr = np.frombuffer(captured_image_bytes, np.uint8)
-        img_bgr = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-
-        if img_bgr is not None:
-            orig_h, orig_w = img_bgr.shape[:2]
-            # Normalize to canonical conveyor resolution (352x288)
-            if (orig_h, orig_w) != (288, 352):
-                img_bgr = cv2.resize(img_bgr, (352, 288), interpolation=cv2.INTER_AREA)
-
-            img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
-
-            t0 = time.perf_counter()
-            result = inspector.inspect(img_rgb)
-            dt_ms = (time.perf_counter() - t0) * 1000.0
-
-            # Status Banner
-            if result.is_conforming:
-                st.markdown("""
-                <div class="status-badge-pass">
-                    <span style="font-size: 2rem;">✅</span>
-                    <div>
-                        <div>CONFORMING BOTTLE — APPROVED FOR CONVEYOR</div>
-                        <div style="font-size: 0.9rem; font-weight: 500; opacity: 0.9;">All 6 quality metrics conform within tolerances. Zero defects detected.</div>
-                    </div>
-                </div>
-                """, unsafe_allow_html=True)
+    for row_idx in range(0, len(checks_meta), 2):
+        cols = st.columns(2, gap="medium")
+        for col, (title, chk, desc) in zip(cols, checks_meta[row_idx : row_idx + 2]):
+            card_cls, badge_cls, icon_svg = status_style(chk.status)
+            if chk.status == FaultStatus.SKIPPED:
+                measured_str = "N/A (Skipped)"
+                roi_str = "None"
             else:
-                faults_str = " • ".join(result.faults_detected)
-                st.markdown(f"""
-                <div class="status-badge-fail">
-                    <span style="font-size: 2rem;">❌</span>
-                    <div>
-                        <div>BOTTLE REJECTED — DEFECTS DETECTED</div>
-                        <div style="font-size: 0.95rem; font-weight: 600; opacity: 0.95;">Detected Faults: {faults_str}</div>
-                    </div>
-                </div>
-                """, unsafe_allow_html=True)
+                measured_str = f"{chk.metric_value}"
+                roi_str = f"{chk.roi.as_tuple()}" if chk.roi else "None"
 
-            # Telemetry KPI Strip
-            k1, k2, k3, k4 = st.columns(4)
-            k1.markdown(f'<div class="kpi-chip"><span class="kpi-chip-label">Latency</span><span class="kpi-chip-val">{dt_ms:.1f} ms</span></div>', unsafe_allow_html=True)
-            k2.markdown(f'<div class="kpi-chip"><span class="kpi-chip-label">Checks Passed</span><span class="kpi-chip-val">{6 - len(result.faults_detected)} / 6</span></div>', unsafe_allow_html=True)
-            k3.markdown(f'<div class="kpi-chip"><span class="kpi-chip-label">Input Resolution</span><span class="kpi-chip-val">{orig_w}×{orig_h}</span></div>', unsafe_allow_html=True)
-            k4.markdown(f'<div class="kpi-chip"><span class="kpi-chip-label">Overall Status</span><span class="kpi-chip-val" style="color: {"#00E676" if result.is_conforming else "#FF1744"}">{"PASS" if result.is_conforming else "REJECT"}</span></div>', unsafe_allow_html=True)
-
-            st.write("")
-
-            # Main Result Display
-            disp_col1, disp_col2 = st.columns([1, 1], gap="medium")
-            with disp_col1:
-                st.markdown("#### 🎯 Color-Coded HUD Overlays")
-                overlay_rgb = draw_roi_overlays(img_rgb, result)
-                st.image(overlay_rgb, use_container_width=True)
-
-            with disp_col2:
-                st.markdown("#### 📋 Diagnostic Breakdown by Checkpoint")
-
-                checks = [
-                    ("Cap Presence", result.cap.is_fault, f"Intensity Sum: {result.cap.metric_value:,.0f}", f"Threshold > {active_config.cap.threshold_intensity_sum:,.0f}", result.cap.message),
-                    ("Liquid Fill Level", result.fill_level.is_fault, f"Dark Pixels: {result.fill_level.metric_value:,.0f}", f"Nominal: [{active_config.fill_level.underfilled_threshold} .. {active_config.fill_level.overfilled_threshold}]", result.fill_level.message),
-                    ("Label Presence", result.label_present.is_fault, f"Dark Ratio: {result.label_present.metric_value:.3f}", f"Max Dark Ratio: {active_config.label.dark_pixel_threshold}", result.label_present.message),
-                    ("Logo Print Quality", result.label_print.is_fault, f"Print Ratio: {result.label_print.metric_value:.3f}", f"Min Ratio: {active_config.label_print.min_print_ratio}", result.label_print.message),
-                    ("Label Straightness", result.label_straight.is_fault, f"White %: {result.label_straight.metric_value:.2f}%", f"Min White: {active_config.label_straight.min_white_percentage}%", result.label_straight.message),
-                    ("Bottle Geometry", result.deformed.is_fault, f"Aspect Ratio: {result.deformed.metric_value:.3f}", "Ellipse & Hough Invariance", result.deformed.message),
-                ]
-
-                for name, is_fault, val_str, thresh_str, msg in checks:
-                    card_class = "check-card-fail" if is_fault else "check-card-pass"
-                    badge_icon = "❌ FAIL" if is_fault else "✅ PASS"
-                    badge_color = "#FF1744" if is_fault else "#00E676"
-                    st.markdown(f"""
-                    <div class="check-card {card_class}">
-                        <div>
-                            <b style="color: #FFFFFF;">{name}</b><br>
-                            <span style="font-size: 0.8rem; color: #8B949E;">{val_str} &bull; {thresh_str}</span>
+            col.markdown(
+                f"""
+                <div class="diag-card {card_cls}">
+                    <div style="min-width:0; flex:1;">
+                        <div style="font-weight:700; font-size:0.92rem; color:#172033;">{title}</div>
+                        <div style="font-size:0.81rem; color:#334155; margin-top:3px;">
+                            <b>{chk.message}</b> <span style="color:#64748B;">— {desc}</span>
                         </div>
-                        <div style="text-align: right;">
-                            <span style="color: {badge_color}; font-weight: 700; font-size: 0.85rem;">{badge_icon}</span><br>
-                            <span style="font-size: 0.75rem; color: #8B949E;">{msg}</span>
+                        <div class="mono" style="font-size:0.74rem; color:#64748B; margin-top:6px;">
+                            Measured: <b style="color:#172033;">{measured_str}</b> &bull;
+                            Threshold: <b style="color:#172033;">{chk.threshold}</b> &bull;
+                            ROI: <b style="color:#172033;">{roi_str}</b>
                         </div>
                     </div>
-                    """, unsafe_allow_html=True)
-
-            # Intermediate Diagnostic Masks
-            st.markdown("#### 🔬 Intermediate ROI Masks")
-            vis_crops = get_roi_visualizations(img_bgr, result, active_config)
-            r_cols = st.columns(4)
-            for idx, (label, crop) in enumerate(vis_crops.items()):
-                with r_cols[idx]:
-                    st.caption(f"**{label}**")
-                    st.image(crop, use_container_width=True)
-
-
-# =============================================================================
-# TAB 2: Sample Dataset Browser & File Upload
-# =============================================================================
-with tab_samples:
-    st.markdown("### 📂 Benchmarking & Sample Image Inspection")
-    st.write("Test the inspection pipeline against ground-truth dataset bottles across all 8 classes, or upload custom local image files.")
-
-    sample_mode = st.radio("Source:", ["📁 Pre-Packaged Benchmark Samples", "📤 Upload Image File"], horizontal=True)
-
-    img_bgr_sample = None
-    img_name_sample = "sample"
-
-    if sample_mode == "📁 Pre-Packaged Benchmark Samples":
-        # Quick-click category chips
-        col_cat, col_img = st.columns([1, 2])
-        classes = [
-            "Normal",
-            "6-CapMissing",
-            "1-UnderFilled",
-            "2-OverFilled",
-            "3-NoLabel",
-            "4-NoLabelPrint",
-            "5-LabelNotStraight",
-            "7-DeformedBottle",
-        ]
-        with col_cat:
-            selected_class = st.selectbox("Defect Category", classes)
-            sample_files = sorted(glob.glob(os.path.join("data", selected_class, "*.jpg")))
-
-        with col_img:
-            if sample_files:
-                sample_names = [os.path.basename(f) for f in sample_files]
-                selected_name = st.selectbox("Sample Image", sample_names)
-                sample_path = os.path.join("data", selected_class, selected_name)
-                img_bgr_sample = cv2.imread(sample_path)
-                img_name_sample = f"{selected_class}/{selected_name}"
-    else:
-        uploaded_file = st.file_uploader("Choose a Coke Bottle Image (JPG/PNG)", type=["jpg", "jpeg", "png"])
-        if uploaded_file is not None:
-            nparr = np.frombuffer(uploaded_file.read(), np.uint8)
-            img_bgr_sample = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-            img_name_sample = uploaded_file.name
-
-    if img_bgr_sample is not None:
-        # Resize if necessary
-        if img_bgr_sample.shape[:2] != (288, 352):
-            img_bgr_sample = cv2.resize(img_bgr_sample, (352, 288), interpolation=cv2.INTER_AREA)
-
-        img_rgb_sample = cv2.cvtColor(img_bgr_sample, cv2.COLOR_BGR2RGB)
-
-        t0 = time.perf_counter()
-        res_sample = inspector.inspect(img_rgb_sample)
-        dt_sample_ms = (time.perf_counter() - t0) * 1000.0
-
-        st.markdown("---")
-        if res_sample.is_conforming:
-            st.markdown(f'<div class="status-badge-pass">✅ PASS — Conforming Bottle ({img_name_sample})</div>', unsafe_allow_html=True)
-        else:
-            faults = ", ".join(res_sample.faults_detected)
-            st.markdown(f'<div class="status-badge-fail">❌ REJECT — Faults Detected: {faults} ({img_name_sample})</div>', unsafe_allow_html=True)
-
-        c1, c2 = st.columns([1, 1], gap="medium")
-        with c1:
-            st.markdown("#### Inspection ROI Bounding Boxes")
-            st.image(draw_roi_overlays(img_rgb_sample, res_sample), use_container_width=True)
-        with c2:
-            st.markdown("#### Intermediate Binary Diagnostic Masks")
-            vis_crops = get_roi_visualizations(img_bgr_sample, res_sample, active_config)
-            r_c1, r_c2 = st.columns(2)
-            crop_items = list(vis_crops.items())
-            for i, (l, c) in enumerate(crop_items[:2]):
-                with r_c1:
-                    st.caption(l)
-                    st.image(c, use_container_width=True)
-            for i, (l, c) in enumerate(crop_items[2:]):
-                with r_c2:
-                    st.caption(l)
-                    st.image(c, use_container_width=True)
-
-        # Telemetry Table
-        st.markdown("#### Diagnostic Telemetry")
-        table_rows = [
-            {"Check": "Cap Missing", "Fault": res_sample.cap.is_fault, "Measured": f"{res_sample.cap.metric_value:,.0f}", "Threshold": f"> {active_config.cap.threshold_intensity_sum:,.0f}", "Verdict": res_sample.cap.message},
-            {"Check": "Fill Level", "Fault": res_sample.fill_level.is_fault, "Measured": f"{res_sample.fill_level.metric_value:,.0f} dark px", "Threshold": f"[{active_config.fill_level.underfilled_threshold} .. {active_config.fill_level.overfilled_threshold}]", "Verdict": res_sample.fill_level.message},
-            {"Check": "Label Missing", "Fault": res_sample.label_present.is_fault, "Measured": f"{res_sample.label_present.metric_value:.3f}", "Threshold": f"> {active_config.label.dark_pixel_threshold}", "Verdict": res_sample.label_present.message},
-            {"Check": "Label Print", "Fault": res_sample.label_print.is_fault, "Measured": f"{res_sample.label_print.metric_value:.3f}", "Threshold": f"< {active_config.label_print.min_print_ratio}", "Verdict": res_sample.label_print.message},
-            {"Check": "Label Straight", "Fault": res_sample.label_straight.is_fault, "Measured": f"{res_sample.label_straight.metric_value:.2f}%", "Threshold": f"<= {active_config.label_straight.min_white_percentage}%", "Verdict": res_sample.label_straight.message},
-            {"Check": "Deformed", "Fault": res_sample.deformed.is_fault, "Measured": f"{res_sample.deformed.metric_value:.3f}", "Threshold": "Structural Asymmetry", "Verdict": res_sample.deformed.message},
-        ]
-        st.dataframe(pd.DataFrame(table_rows), use_container_width=True)
-
-
-# =============================================================================
-# TAB 3: Batch Quality Analytics
-# =============================================================================
-with tab_batch:
-    st.markdown("### 📊 Automated High-Throughput Batch Quality Evaluation")
-    st.write("Evaluate detection accuracy, latency, and confusion metrics across the entire dataset or selected defect folders.")
-
-    col_b1, col_b2 = st.columns([2, 1])
-    with col_b1:
-        batch_folder = st.selectbox(
-            "Evaluation Target:",
-            ["Full Dataset (data/)", "Normal (Golden Samples)", "6-CapMissing", "1-UnderFilled", "2-OverFilled", "3-NoLabel", "4-NoLabelPrint", "5-LabelNotStraight", "7-DeformedBottle"]
-        )
-    with col_b2:
-        st.write("")
-        st.write("")
-        run_batch = st.button("🚀 Execute Batch Run", type="primary", use_container_width=True)
-
-    if run_batch:
-        if batch_folder == "Full Dataset (data/)":
-            pattern = os.path.join("data", "*", "*.jpg")
-        else:
-            folder_clean = batch_folder.split(" ")[0]
-            pattern = os.path.join("data", folder_clean, "*.jpg")
-
-        files = sorted(glob.glob(pattern))
-
-        if not files:
-            st.error("No images found for the selected path.")
-        else:
-            prog = st.progress(0.0)
-            status_placeholder = st.empty()
-            records = []
-
-            start_t = time.perf_counter()
-            for idx, p in enumerate(files):
-                folder_name = os.path.basename(os.path.dirname(p))
-                expected_conforming = (folder_name == "Normal")
-
-                res = inspector.inspect(p)
-
-                records.append({
-                    "Filename": os.path.basename(p),
-                    "Category": folder_name,
-                    "Expected": "Conforming" if expected_conforming else "Faulty",
-                    "Detected": "Conforming" if res.is_conforming else "Faulty",
-                    "Match": (res.is_conforming == expected_conforming),
-                    "Faults Found": ", ".join(res.faults_detected) if res.faults_detected else "None",
-                    "Latency (ms)": round(res.execution_time_ms, 2),
-                })
-                prog.progress((idx + 1) / len(files))
-                status_placeholder.text(f"Processing ({idx + 1}/{len(files)}): {os.path.basename(p)}")
-
-            total_elapsed = time.perf_counter() - start_t
-            df = pd.DataFrame(records)
-
-            n_total = len(df)
-            n_correct = int(df["Match"].sum())
-            acc = (n_correct / n_total) * 100.0
-            fps = n_total / total_elapsed
-
-            st.success(f"Batch completed in {total_elapsed:.2f} seconds ({total_elapsed / n_total * 1000:.1f} ms/bottle)")
-
-            k1, k2, k3, k4 = st.columns(4)
-            k1.markdown(f'<div class="kpi-chip"><span class="kpi-chip-label">Accuracy</span><span class="kpi-chip-val" style="color: #00E676">{acc:.1f}%</span></div>', unsafe_allow_html=True)
-            k2.markdown(f'<div class="kpi-chip"><span class="kpi-chip-label">Total Bottles</span><span class="kpi-chip-val">{n_total}</span></div>', unsafe_allow_html=True)
-            k3.markdown(f'<div class="kpi-chip"><span class="kpi-chip-label">Correct</span><span class="kpi-chip-val">{n_correct} / {n_total}</span></div>', unsafe_allow_html=True)
-            k4.markdown(f'<div class="kpi-chip"><span class="kpi-chip-label">Throughput</span><span class="kpi-chip-val">{fps:.1f} FPS</span></div>', unsafe_allow_html=True)
-
-            st.markdown("#### Inspection Log Table")
-            filter_mode = st.radio("Display Filter:", ["Show All", "Only Mismatches/Errors", "Only Conforming"], horizontal=True)
-            if filter_mode == "Only Mismatches/Errors":
-                filtered_df = df[~df["Match"]]
-            elif filter_mode == "Only Conforming":
-                filtered_df = df[df["Detected"] == "Conforming"]
-            else:
-                filtered_df = df
-
-            st.dataframe(filtered_df, use_container_width=True)
-
-            csv_buf = io.StringIO()
-            df.to_csv(csv_buf, index=False)
-            st.download_button(
-                "📥 Export Batch Telemetry CSV",
-                data=csv_buf.getvalue(),
-                file_name="batch_quality_inspection.csv",
-                mime="text/csv",
+                    <div>
+                        <span class="badge {badge_cls}">{icon_svg} {chk.status.value}</span>
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
             )
 
 
+# -----------------------------------------------------------------------------
+# Sophisticated Navy Sidebar (Navigation + Inspection Settings)
+# -----------------------------------------------------------------------------
+with st.sidebar:
+    st.markdown(
+        f"""
+        <div class="sb-brand">
+            <div class="sb-brand-icon">{lucide_icon("scan", "#FFFFFF", 20)}</div>
+            <div>
+                <div class="sb-brand-title">Coke Bottle QC</div>
+                <div class="sb-brand-sub">Industrial Vision Platform</div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    st.markdown('<div class="sb-section-label">Navigation</div>', unsafe_allow_html=True)
+    for page_name, _icon in PAGES:
+        is_active = st.session_state["active_page"] == page_name
+        prefix = "▸ " if is_active else "   "
+        if st.button(
+            f"{prefix}{page_name}",
+            key=f"sb_nav_{page_name}",
+            type="primary" if is_active else "secondary",
+            width="stretch",
+        ):
+            set_page(page_name)
+            st.rerun()
+
+    st.markdown("---")
+    st.markdown('<div class="sb-section-label">Inspection Settings</div>', unsafe_allow_html=True)
+
+    profile = st.radio(
+        "Threshold Profile",
+        ["Factory Default (config.yaml)", "Auto-Calibrated (config_calibrated.yaml)", "Manual Threshold Override"],
+        index=0,
+    )
+
+    if profile == "Auto-Calibrated (config_calibrated.yaml)" and os.path.exists("config_calibrated.yaml"):
+        active_config = InspectorConfig.from_yaml("config_calibrated.yaml")
+        profile_short = "Auto-Calibrated"
+        st.caption("Active: config_calibrated.yaml")
+    else:
+        default_cfg = load_config("src/bottle_inspector/config.yaml")
+        active_config = InspectorConfig.from_dict(default_cfg.raw_dict)
+        profile_short = "Manual Override" if profile == "Manual Threshold Override" else "Factory Default"
+
+    enable_bottle_gate = st.checkbox(
+        "Bottle Presence Validation",
+        value=active_config.bottle_detection.enabled,
+        help="Reject empty backgrounds, unrelated objects, and non-Coca-Cola bottles before fault checks run.",
+    )
+    active_config.bottle_detection.enabled = enable_bottle_gate
+
+    if profile == "Manual Threshold Override":
+        st.markdown('<div class="sb-section-label">Manual Calibration</div>', unsafe_allow_html=True)
+        active_config.cap.threshold_intensity_sum = st.slider(
+            "Cap Intensity Cutoff", 600000.0, 1800000.0, float(active_config.cap.threshold_intensity_sum), 25000.0
+        )
+        active_config.fill_level.underfilled_threshold = st.slider(
+            "Underfilled Max Dark Px", 1000, 4200, int(active_config.fill_level.underfilled_threshold), 100
+        )
+        active_config.fill_level.overfilled_threshold = st.slider(
+            "Overfilled Min Dark Px", 5000, 9000, int(active_config.fill_level.overfilled_threshold), 100
+        )
+        active_config.label_print.min_print_ratio = st.slider(
+            "Min Label Print Ratio", 0.20, 0.85, float(active_config.label_print.min_print_ratio), 0.02
+        )
+        active_config.label_straight.min_white_percentage = st.slider(
+            "Min Straight White %", 15.0, 70.0, float(active_config.label_straight.min_white_percentage), 1.0
+        )
+
+    st.markdown("---")
+    st.markdown(
+        f"""
+        <div class="sb-info-card">
+            <div style="display:flex;align-items:center;gap:6px;font-weight:700;margin-bottom:4px;">
+                {lucide_icon("cpu", "#4FD1C5", 14)} Engine Telemetry
+            </div>
+            <div><b>Pipeline:</b> 3-Stage CV + Gate</div>
+            <div><b>Resolution:</b> 352 &times; 288 px</div>
+            <div><b>Runtime:</b> CPU (Zero-GPU)</div>
+            <div><b>Baseline:</b> Prasad et al. (2019)</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+inspector = BottleInspector(active_config)
+detector_ready = inspector.bottle_detector.has_trained_model or not active_config.bottle_detection.enabled
+
+
+# -----------------------------------------------------------------------------
+# Main Dashboard Header
+# -----------------------------------------------------------------------------
+engine_badge_txt = "Engine Ready" if detector_ready else "Engine Ready (Fallback)"
+st.markdown(
+    f"""
+    <div class="dash-header">
+        <div class="dash-header-left">
+            <div class="dash-emblem">{lucide_icon("shield-check", "#E53945", 22)}</div>
+            <div>
+                <h1 class="dash-title">Coke Bottle Detection System</h1>
+                <div class="dash-subtitle">Automated Quality Inspection and Fault Detection</div>
+            </div>
+        </div>
+        <div class="dash-header-badges">
+            <span class="pill-profile">{lucide_icon("sliders", "#172B4D", 14)} {profile_short}</span>
+            <span class="pill-ready"><span class="pill-dot"></span>{engine_badge_txt}</span>
+        </div>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
+
+
+# -----------------------------------------------------------------------------
+# 6 Coordinated Dashboard Statistics Cards (Real Records Only)
+# -----------------------------------------------------------------------------
+history_records: List[Dict[str, Any]] = st.session_state["inspection_history"]
+total_inspected = len(history_records)
+passed_count = sum(1 for r in history_records if r["Verdict"] == InspectionVerdict.PASS.value)
+failed_count = sum(1 for r in history_records if r["Verdict"] == InspectionVerdict.FAIL.value)
+non_bottle_count = sum(
+    1
+    for r in history_records
+    if r["Verdict"] in (InspectionVerdict.NO_BOTTLE_DETECTED.value, InspectionVerdict.INVALID_IMAGE.value, InspectionVerdict.UNCERTAIN.value)
+)
+total_defects = sum(int(r["Defect Count"]) for r in history_records)
+pass_rate_str = f"{(passed_count / total_inspected * 100.0):.1f}%" if total_inspected > 0 else "—"
+avg_latency_str = (
+    f"{(sum(float(r['Latency (ms)']) for r in history_records) / total_inspected):.1f} ms"
+    if total_inspected > 0
+    else "—"
+)
+
+kpi_specs = [
+    ("Total Inspected", str(total_inspected), "Recorded inspections", "layers", "#172B4D", "#E2E8F0", "#172B4D"),
+    ("Passed", str(passed_count), "Conforming bottles", "check-circle", "#16A34A", "#DCFCE7", "#16A34A"),
+    ("Failed", str(failed_count), f"+{non_bottle_count} non-bottle/uncertain", "x-circle", "#E53945", "#FEE2E2", "#E53945"),
+    ("Defects Found", str(total_defects), "Across 7 fault classes", "alert-triangle", "#D97706", "#FEF3C7", "#D97706"),
+    ("Pass Rate", pass_rate_str, "Passed / total runs", "shield-check", "#168C91", "#E6F4F5", "#168C91"),
+    ("Average Latency", avg_latency_str, "CPU processing time", "clock", "#334155", "#F1F5F9", "#334155"),
+]
+
+kpi_cols = st.columns(6, gap="small")
+for col, (lbl, val, sub, ic, ic_col, badge_bg, top_col) in zip(kpi_cols, kpi_specs):
+    col.markdown(
+        f"""
+        <div class="kpi-card" style="border-top: 3px solid {top_col};">
+            <div class="kpi-top">
+                <span class="kpi-label">{lbl}</span>
+                <span class="kpi-icon-badge" style="background-color:{badge_bg};">
+                    {lucide_icon(ic, ic_col, 16)}
+                </span>
+            </div>
+            <div class="kpi-value">{val}</div>
+            <div class="kpi-sub">{sub}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+# -----------------------------------------------------------------------------
+# Top Horizontal Navigation Bar (Synced with Sidebar)
+# -----------------------------------------------------------------------------
+with st.container(border=True, key="top_nav_bar"):
+    nav_cols = st.columns(4, gap="small")
+    for col, (page_name, _ic) in zip(nav_cols, PAGES):
+        is_active = st.session_state["active_page"] == page_name
+        with col:
+            if st.button(
+                page_name,
+                key=f"top_nav_{page_name}",
+                type="primary" if is_active else "secondary",
+                width="stretch",
+            ):
+                set_page(page_name)
+                st.rerun()
+
+
 # =============================================================================
-# TAB 4: Pipeline Architecture & Technical Documentation
+# PAGE 1: Bottle Inspection Workspace
 # =============================================================================
-with tab_arch:
-    st.markdown("### 🏭 Industrial Computer Vision Pipeline Specification")
-    st.markdown("""
-    This system ports and parameterizes the classical image processing defect detection engine originally
-    authored by **Prem Prasad, Manju Basavaraj, and Oliver Sehou (2019)** for automated bottling inspection.
+if st.session_state["active_page"] == "Bottle Inspection":
+    with st.container(border=True):
+        st.markdown(
+            f"""
+            <div class="card-header-bar" style="margin-bottom:0.65rem; padding-bottom:0.5rem;">
+                <div class="card-header-title">{lucide_icon("upload", "#168C91", 18)} Image Input &amp; Inspection Controls</div>
+                <span style="font-size:0.76rem; color:#64748B;">Stage 1 Validation &rarr; Stage 2 Bottle Gate &rarr; Stage 3 Seven-Fault Checks</span>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
-    #### The 6 Inspection Modules & Physical Criteria:
+        input_mode = st.radio(
+            "Select Input Method",
+            ["Upload Image", "Dataset Samples", "Camera Capture"],
+            horizontal=True,
+        )
 
-    | Fault ID | Checkpoint | Crop Region (H×W) | Algorithmic Method | Decision Boundary |
-    |---|---|---|---|---|
-    | **T1** | **Missing Cap** | Neck Closure ($52 \\times 116$) | Grayscale Intensity Sum | Missing when Ambient Light Sum $> 1,170,000$ |
-    | **T2 / T3** | **Fill Level** | Meniscus ($115 \\times 120$) | Dark Pixel Histogram Count | Underfilled $< 3,500$ px; Overfilled $> 5,500$ px |
-    | **T4** | **Missing Label** | Body ($116 \\times 125$) | Red/Gray Inversion Threshold | Missing when Dark Pixel Ratio $> 0.50$ |
-    | **T5** | **Blank Label Print** | Script Window ($116 \\times 125$) | Logo White Pixel Ratio | Blank when Print Ratio $< 0.30$ |
-    | **T6** | **Crooked Label** | Upper Edge Strip ($25 \\times 125$) | Green Channel White % | Tilted when Edge White $\% \\le 11.5\%$ |
-    | **T7** | **Deformed Bottle** | Sidewall ($115 \\times 140$) | Binary Hole Fill + Regionprops | Deformed when Axis Ratio or Area Deviates |
+        raw_bytes: Optional[bytes] = None
+        selected_path: Optional[str] = None
+        source_label = ""
+        orig_dims_str = ""
+        validation_error: Optional[str] = None
+        preview_rgb: Optional[np.ndarray] = None
 
-    ---
-    *Maintained under MIT License with full attribution to original authors.*
-    """)
+        if input_mode == "Upload Image":
+            st.markdown(
+                f"""
+                <div class="upload-banner">
+                    {lucide_icon("upload", "#168C91", 20)}
+                    <div>
+                        <div style="font-weight:600; font-size:0.88rem; color:#172033;">Upload Bottle Image for Inspection</div>
+                        <div style="font-size:0.78rem; color:#64748B;">Drag and drop an image below or click Browse files &bull; Supported formats: JPG, JPEG, PNG, BMP, WEBP</div>
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            uploaded = st.file_uploader(
+                "Upload bottle image",
+                type=["jpg", "jpeg", "png", "bmp", "webp"],
+                label_visibility="collapsed",
+                key=f"uploader_{st.session_state['uploader_nonce']}",
+            )
+            if uploaded is not None:
+                raw_bytes = uploaded.getvalue()
+                source_label = uploaded.name
+                rgb_check, validation_error = inspector.validate_and_load_image(raw_bytes)
+                if rgb_check is not None:
+                    orig_dims_str = f"{rgb_check.shape[1]}×{rgb_check.shape[0]}"
+                    preview_rgb = prepare_canonical_image(rgb_check)
+
+        elif input_mode == "Dataset Samples":
+            categories = [
+                "Normal",
+                "MissingBottle",
+                "SideBottles",
+                "1-UnderFilled",
+                "2-OverFilled",
+                "3-NoLabel",
+                "4-NoLabelPrint",
+                "5-LabelNotStraight",
+                "6-CapMissing",
+                "7-DeformedBottle",
+            ]
+            c_cat, c_file = st.columns([1, 2], gap="medium")
+            with c_cat:
+                chosen_cat = st.selectbox("Benchmark Category", categories)
+                cat_files = sorted(glob.glob(os.path.join("data", chosen_cat, "*.jpg")))
+            with c_file:
+                if cat_files:
+                    names = [os.path.basename(f) for f in cat_files]
+                    chosen_file = st.selectbox("Sample Image", names)
+                    selected_path = os.path.join("data", chosen_cat, chosen_file)
+                    source_label = f"{chosen_cat}/{chosen_file}"
+                    rgb_check, validation_error = inspector.validate_and_load_image(selected_path)
+                    if rgb_check is not None:
+                        orig_dims_str = f"{rgb_check.shape[1]}×{rgb_check.shape[0]}"
+                        preview_rgb = prepare_canonical_image(rgb_check)
+                else:
+                    st.warning(f"No images found in data/{chosen_cat}")
+
+        else:
+            st.caption("Position the bottle upright against a clean light backdrop and capture a frame.")
+            cam_file = st.camera_input(
+                "Capture image from camera",
+                key=f"cam_{st.session_state['uploader_nonce']}",
+            )
+            if cam_file is not None:
+                raw_bytes = cam_file.getvalue()
+                source_label = f"camera_{datetime.now().strftime('%H%M%S')}.jpg"
+                rgb_check, validation_error = inspector.validate_and_load_image(raw_bytes)
+                if rgb_check is not None:
+                    orig_dims_str = f"{rgb_check.shape[1]}×{rgb_check.shape[0]}"
+                    preview_rgb = prepare_canonical_image(rgb_check)
+
+        # Clear Action Row
+        b1, b2, b_info = st.columns([1.3, 1.1, 3.6], gap="small")
+        with b1:
+            run_btn = st.button("Run Inspection", type="primary", width="stretch")
+        with b2:
+            clear_btn = st.button("Clear / Reset", type="secondary", width="stretch")
+        with b_info:
+            if source_label:
+                st.markdown(
+                    f'<div style="padding:0.45rem 0.75rem; background:#F8FAFC; border:1px solid #E2E8F0; border-radius:8px; font-size:0.82rem; color:#334155;">'
+                    f'Selected: <b>{source_label}</b>'
+                    f'{f" ({orig_dims_str})" if orig_dims_str else ""}'
+                    f'</div>',
+                    unsafe_allow_html=True,
+                )
+
+    if clear_btn:
+        st.session_state["last_result"] = None
+        st.session_state["last_input_rgb"] = None
+        st.session_state["last_annotated_rgb"] = None
+        st.session_state["last_source_name"] = ""
+        st.session_state["last_orig_shape"] = ""
+        st.session_state["uploader_nonce"] += 1
+        st.rerun()
+
+    if run_btn:
+        if raw_bytes is None and selected_path is None:
+            st.warning("Inspection blocked: please upload an image, choose a dataset sample, or capture a camera frame first.")
+        else:
+            prog = st.progress(12, text="Stage 1/3: Validating image integrity and dimensions...")
+            inspect_payload = raw_bytes if raw_bytes is not None else selected_path
+            time.sleep(0.04)
+            prog.progress(48, text="Stage 2/3: Running Coca-Cola bottle presence gate and localization...")
+            res = inspector.inspect(inspect_payload)
+            prog.progress(82, text="Stage 3/3: Evaluating all 7 quality criteria and rendering overlays...")
+
+            annotated = inspector.draw_annotated_overlay(preview_rgb, res) if preview_rgb is not None else None
+            prog.progress(100, text="Inspection complete.")
+            prog.empty()
+
+            st.session_state["last_result"] = res
+            st.session_state["last_input_rgb"] = preview_rgb
+            st.session_state["last_annotated_rgb"] = annotated
+            st.session_state["last_source_name"] = source_label
+            st.session_state["last_orig_shape"] = orig_dims_str
+            record_inspection(source_label, res)
+            st.rerun()
+
+    # Large Side-by-Side Image Viewing Area
+    prev_col, out_col = st.columns(2, gap="large")
+    with prev_col:
+        with st.container(border=True):
+            st.markdown(
+                f'<div class="card-header-bar"><div class="card-header-title">{lucide_icon("image", "#172B4D", 17)} Input Image Preview</div>'
+                f'<span style="font-size:0.75rem;color:#64748B;">Canonical 352&times;288</span></div>',
+                unsafe_allow_html=True,
+            )
+            if preview_rgb is not None:
+                st.image(preview_rgb, caption=f"{source_label} ({orig_dims_str})", width="stretch")
+            elif validation_error:
+                st.error(f"Invalid Image: {validation_error}")
+            elif st.session_state["last_input_rgb"] is not None:
+                st.image(
+                    st.session_state["last_input_rgb"],
+                    caption=f"Last Inspected: {st.session_state['last_source_name']}",
+                    width="stretch",
+                )
+            else:
+                st.info("Upload or select an image above to preview it here.")
+
+    with out_col:
+        with st.container(border=True):
+            st.markdown(
+                f"""
+                <div class="card-header-bar">
+                    <div class="card-header-title">{lucide_icon("scan", "#E53945", 17)} Annotated Inspection Output</div>
+                    <div class="legend-row">
+                        <span class="legend-chip" style="color:#166534;background:#DCFCE7;border-color:#86EFAC;">PASS</span>
+                        <span class="legend-chip" style="color:#991B1B;background:#FEE2E2;border-color:#FCA5A5;">FAIL</span>
+                        <span class="legend-chip" style="color:#92400E;background:#FEF3C7;border-color:#FCD34D;">UNCERTAIN</span>
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            last_res: Optional[InspectionResult] = st.session_state["last_result"]
+            last_ann: Optional[np.ndarray] = st.session_state["last_annotated_rgb"]
+            if last_res is not None and last_ann is not None:
+                st.image(
+                    last_ann,
+                    caption=f"Verdict: {last_res.overall_verdict.value} | Source: {st.session_state['last_source_name']}",
+                    width="stretch",
+                )
+            elif last_res is not None and last_res.overall_verdict == InspectionVerdict.INVALID_IMAGE:
+                st.error(f"Inspection halted: {last_res.verdict_reason}")
+            else:
+                st.info("Click Run Inspection to visualize detected bottle bounds and inspection ROIs.")
+
+    # Inspection Verdict & Diagnostic Breakdown
+    if st.session_state["last_result"] is not None:
+        res_active: InspectionResult = st.session_state["last_result"]
+        with st.container(border=True):
+            st.markdown(
+                f'<div class="card-header-bar"><div class="card-header-title">{lucide_icon("shield-check", "#172B4D", 18)} Inspection Results &amp; Verdict</div></div>',
+                unsafe_allow_html=True,
+            )
+            render_verdict_banner(res_active)
+
+            if len(getattr(res_active, "bottles", [])) > 1:
+                with st.expander(f"Multi-Bottle Breakdown ({len(res_active.bottles)} bottles detected)", expanded=True):
+                    mb_rows = [
+                        {
+                            "Bottle": f"Bottle #{b.bottle_index}",
+                            "Verdict": b.overall_verdict.value,
+                            "Confidence": f"{b.bottle_detection.confidence:.0%}",
+                            "Cap": b.cap.status.value,
+                            "Fill": b.fill_level.status.value,
+                            "Label": b.label_present.status.value,
+                            "Print": b.label_print.status.value,
+                            "Straight": b.label_straight.status.value,
+                            "Deform": b.deformed.status.value,
+                            "Faults": ", ".join(b.faults_detected) if b.faults_detected else "None",
+                        }
+                        for b in res_active.bottles
+                    ]
+                    st.dataframe(pd.DataFrame(mb_rows), width="stretch", hide_index=True)
+
+        bd = res_active.bottle_detection
+        if bd is not None:
+            with st.expander("Preliminary Bottle Validation Telemetry", expanded=(not bd.is_present)):
+                tb1, tb2, tb3, tb4 = st.columns(4)
+                tb1.metric("Gate Status", bd.status.value)
+                tb2.metric("Confidence", f"{bd.confidence:.1%}")
+                tb3.metric("Bottle Center X", f"{bd.center_x} px" if bd.is_present else "—")
+                tb4.metric("Sharpness (Laplacian)", f"{bd.sharpness_lap_var:.1f}")
+                st.caption(f"Gate Explanation: {bd.reason}")
+
+        st.markdown(
+            f'<div style="display:flex;align-items:center;gap:8px;margin:0.5rem 0 0.65rem 0;">'
+            f'{lucide_icon("layers", "#168C91", 18)}'
+            f'<span style="font-size:1.05rem;font-weight:700;color:#172033;">Diagnostic Checkpoint Breakdown</span></div>',
+            unsafe_allow_html=True,
+        )
+        render_diagnostic_breakdown(res_active)
+
+        if st.session_state["last_input_rgb"] is not None:
+            masks = get_intermediate_masks(st.session_state["last_input_rgb"], res_active, active_config)
+            if masks:
+                with st.expander("Intermediate ROI & Binary Diagnostic Masks", expanded=False):
+                    m_cols = st.columns(len(masks))
+                    for m_col, (m_name, m_img) in zip(m_cols, masks.items()):
+                        m_col.caption(m_name)
+                        m_col.image(m_img, width="stretch")
+
+
+# =============================================================================
+# PAGE 2: Batch Evaluation
+# =============================================================================
+elif st.session_state["active_page"] == "Batch Evaluation":
+    with st.container(border=True):
+        st.markdown(
+            f"""
+            <div class="card-header-bar">
+                <div class="card-header-title">{lucide_icon("bar-chart", "#168C91", 18)} Automated Batch Quality Evaluation</div>
+                <span style="font-size:0.78rem; color:#64748B;">Evaluate full dataset or individual ground-truth folders</span>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        b_col1, b_col2 = st.columns([2.5, 1.2], gap="medium")
+        with b_col1:
+            batch_target = st.selectbox(
+                "Target Dataset Subset",
+                [
+                    "Full Dataset (data/)",
+                    "Normal",
+                    "MissingBottle",
+                    "SideBottles",
+                    "1-UnderFilled",
+                    "2-OverFilled",
+                    "3-NoLabel",
+                    "4-NoLabelPrint",
+                    "5-LabelNotStraight",
+                    "6-CapMissing",
+                    "7-DeformedBottle",
+                ],
+            )
+        with b_col2:
+            st.write("")
+            st.write("")
+            run_batch = st.button("Execute Batch Evaluation", type="primary", width="stretch")
+
+    if run_batch:
+        if batch_target == "Full Dataset (data/)":
+            files = sorted(glob.glob(os.path.join("data", "*", "*.jpg")))
+        else:
+            files = sorted(glob.glob(os.path.join("data", batch_target, "*.jpg")))
+
+        if not files:
+            st.error("No images found in the selected target folder.")
+        else:
+            prog = st.progress(0.0, text="Running batch inspection...")
+            batch_rows = []
+            t_start = time.perf_counter()
+
+            for idx, fp in enumerate(files):
+                folder_name = os.path.basename(os.path.dirname(fp))
+                res = inspector.inspect(fp)
+                record_inspection(f"{folder_name}/{os.path.basename(fp)}", res)
+
+                if folder_name == "MissingBottle":
+                    expected = InspectionVerdict.NO_BOTTLE_DETECTED.value
+                    matched = res.overall_verdict == InspectionVerdict.NO_BOTTLE_DETECTED
+                elif folder_name in ("Normal", "SideBottles"):
+                    expected = InspectionVerdict.PASS.value
+                    matched = res.overall_verdict == InspectionVerdict.PASS
+                else:
+                    expected = InspectionVerdict.FAIL.value
+                    matched = res.overall_verdict == InspectionVerdict.FAIL
+
+                batch_rows.append(
+                    {
+                        "Filename": os.path.basename(fp),
+                        "Folder": folder_name,
+                        "Expected Verdict": expected,
+                        "Actual Verdict": res.overall_verdict.value,
+                        "Bottle Conf": f"{res.bottle_detection.confidence:.0%}" if res.bottle_detection else "0%",
+                        "Defects Detected": ", ".join(res.faults_detected) if res.faults_detected else "None",
+                        "Match": matched,
+                        "Latency (ms)": round(res.execution_time_ms, 2),
+                    }
+                )
+                prog.progress((idx + 1) / len(files), text=f"Inspected {idx + 1}/{len(files)} images...")
+
+            elapsed = time.perf_counter() - t_start
+            prog.empty()
+
+            df_batch = pd.DataFrame(batch_rows)
+            n_total = len(df_batch)
+            n_match = int(df_batch["Match"].sum())
+            acc = (n_match / n_total) * 100.0
+            fps = n_total / max(1e-6, elapsed)
+
+            st.success(f"Evaluated {n_total} images in {elapsed:.2f}s ({(elapsed / n_total) * 1000:.1f} ms/image | {fps:.1f} img/s).")
+
+            m1, m2, m3, m4 = st.columns(4, gap="small")
+            m1.metric("Verdict Accuracy", f"{acc:.1f}%")
+            m2.metric("Images Evaluated", n_total)
+            m3.metric("Matched Ground Truth", f"{n_match} / {n_total}")
+            m4.metric("Throughput", f"{fps:.1f} img/s")
+
+            with st.container(border=True):
+                verdict_filter = st.radio("Filter Batch Rows", ["All", "Mismatches Only", InspectionVerdict.NO_BOTTLE_DETECTED.value], horizontal=True)
+                if verdict_filter == "Mismatches Only":
+                    view_df = df_batch[~df_batch["Match"]]
+                elif verdict_filter == InspectionVerdict.NO_BOTTLE_DETECTED.value:
+                    view_df = df_batch[df_batch["Actual Verdict"] == InspectionVerdict.NO_BOTTLE_DETECTED.value]
+                else:
+                    view_df = df_batch
+
+                st.dataframe(view_df, width="stretch", hide_index=True)
+
+                csv_buf = io.StringIO()
+                df_batch.to_csv(csv_buf, index=False)
+                st.download_button(
+                    "Export Batch Results (CSV)",
+                    data=csv_buf.getvalue(),
+                    file_name="batch_inspection_results.csv",
+                    mime="text/csv",
+                )
+
+
+# =============================================================================
+# PAGE 3: History & Analytics
+# =============================================================================
+elif st.session_state["active_page"] == "History & Analytics":
+    with st.container(border=True):
+        st.markdown(
+            f"""
+            <div class="card-header-bar">
+                <div class="card-header-title">{lucide_icon("history", "#172B4D", 18)} Inspection History &amp; Analytics</div>
+                <span style="font-size:0.78rem; color:#64748B;">Searchable audit log computed from live session records</span>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        if not history_records:
+            st.info("No inspections have been recorded in this session yet. Run a bottle inspection or batch evaluation to populate history and charts.")
+        else:
+            hist_df = pd.DataFrame(history_records)
+
+            f_col1, f_col2, f_col3 = st.columns([2.2, 1.4, 1.0], gap="small")
+            with f_col1:
+                search_q = st.text_input("Search filename, defect, or verdict", placeholder="e.g. capmissing, Under-Filled, normal...")
+            with f_col2:
+                verdict_opt = st.selectbox(
+                    "Filter by Verdict",
+                    ["All", "PASS", "FAIL", InspectionVerdict.NO_BOTTLE_DETECTED.value, "UNCERTAIN", "INVALID IMAGE"],
+                )
+            with f_col3:
+                st.write("")
+                st.write("")
+                if st.button("Clear History", type="secondary", width="stretch"):
+                    st.session_state["inspection_history"] = []
+                    st.rerun()
+
+            filtered_hist = hist_df.copy()
+            if verdict_opt != "All":
+                filtered_hist = filtered_hist[filtered_hist["Verdict"] == verdict_opt]
+            if search_q.strip():
+                q = search_q.strip().lower()
+                mask = (
+                    filtered_hist["Source"].str.lower().str.contains(q, na=False)
+                    | filtered_hist["Defects Detected"].str.lower().str.contains(q, na=False)
+                    | filtered_hist["Verdict"].str.lower().str.contains(q, na=False)
+                )
+                filtered_hist = filtered_hist[mask]
+
+            st.dataframe(filtered_hist, width="stretch", hide_index=True)
+
+            hist_csv = io.StringIO()
+            filtered_hist.to_csv(hist_csv, index=False)
+            st.download_button(
+                "Download Filtered History (CSV)",
+                data=hist_csv.getvalue(),
+                file_name="inspection_history.csv",
+                mime="text/csv",
+            )
+
+    if history_records:
+        hist_df = pd.DataFrame(history_records)
+        c_chart1, c_chart2 = st.columns(2, gap="large")
+        with c_chart1:
+            with st.container(border=True):
+                st.markdown(
+                    f'<div class="card-header-bar"><div class="card-header-title">{lucide_icon("bar-chart", "#168C91", 17)} Verdict Distribution</div></div>',
+                    unsafe_allow_html=True,
+                )
+                st.bar_chart(hist_df["Verdict"].value_counts(), color="#172B4D")
+
+        with c_chart2:
+            with st.container(border=True):
+                st.markdown(
+                    f'<div class="card-header-bar"><div class="card-header-title">{lucide_icon("alert-triangle", "#E53945", 17)} Fault Frequency</div></div>',
+                    unsafe_allow_html=True,
+                )
+                fault_items: List[str] = []
+                for d_str in hist_df["Defects Detected"]:
+                    if d_str and d_str != "None":
+                        fault_items.extend([x.strip() for x in d_str.split(",")])
+                if fault_items:
+                    st.bar_chart(pd.Series(fault_items).value_counts(), color="#E53945")
+                else:
+                    st.caption("No faults detected in recorded inspections yet.")
+
+
+# =============================================================================
+# PAGE 4: Methodology & Architecture
+# =============================================================================
+else:
+    with st.container(border=True):
+        st.markdown(
+            f"""
+            <div class="card-header-bar" style="margin-bottom:0.4rem;">
+                <div class="card-header-title">{lucide_icon("book-open", "#172B4D", 18)} Three-Stage Pipeline Architecture</div>
+                <span style="font-size:0.78rem; color:#64748B;">Deterministic Classical Computer Vision + Bottle Validation Gate</span>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    s1, s2, s3 = st.columns(3, gap="medium")
+    stages = [
+        (
+            s1,
+            "Stage 1: Image Validation",
+            "#172B4D",
+            "shield-check",
+            "Checks file readability, valid image decoding, supported formats, aspect ratio, and minimum dimensions (>= 64×64) before normalizing to 352×288 canonical coordinates.",
+        ),
+        (
+            s2,
+            "Stage 2: Bottle Presence & Localization",
+            "#168C91",
+            "scan",
+            "Combines a trained scikit-learn Logistic Regression classifier (evaluated on leak-free splits) with silhouette, sharpness, exposure, and label-independent Coca-Cola cues to reject empty or non-target images.",
+        ),
+        (
+            s3,
+            "Stage 3: 7-Fault Quality Inspection",
+            "#E53945",
+            "layers",
+            "Aligns all inspection windows to the localized bottle center and label anchor, evaluating all seven defect categories independently with strict PASS / FAIL / UNCERTAIN / SKIPPED rules.",
+        ),
+    ]
+    for col, st_title, st_col, st_ic, st_body in stages:
+        col.markdown(
+            f"""
+            <div class="surface-card" style="border-top: 4px solid {st_col}; min-height: 175px;">
+                <div style="display:flex;align-items:center;gap:8px;font-weight:700;font-size:0.95rem;color:#172033;margin-bottom:0.5rem;">
+                    {lucide_icon(st_ic, st_col, 18)} {st_title}
+                </div>
+                <div style="font-size:0.84rem;color:#475569;line-height:1.55;">{st_body}</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    with st.container(border=True):
+        st.markdown(
+            f"""
+            <div class="card-header-bar">
+                <div class="card-header-title">{lucide_icon("sliders", "#168C91", 18)} Seven Fault Categories &amp; Decision Boundaries</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        spec_rows = [
+            {"ID": "T1", "Defect Category": "Missing Cap", "ROI Alignment": "Neck centered on cx", "Method": "Background-normalized grayscale intensity sum", "Decision Boundary": "Normalized sum > 1,170,000"},
+            {"ID": "T2", "Defect Category": "Over-Filled", "ROI Alignment": "Meniscus centered on cx", "Method": "Adaptive dark-pixel histogram count", "Decision Boundary": "Dark pixels > 7,500"},
+            {"ID": "T3", "Defect Category": "Under-Filled", "ROI Alignment": "Meniscus centered on cx", "Method": "Adaptive dark-pixel histogram count", "Decision Boundary": "Dark pixels < 3,500"},
+            {"ID": "T4", "Defect Category": "Missing Label", "ROI Alignment": "Body centered on (cx, label_y)", "Method": "Red channel dark-vs-bright ratio", "Decision Boundary": "Dark pixel ratio > 0.50"},
+            {"ID": "T5", "Defect Category": "Blank Label Print", "ROI Alignment": "Body centered on (cx, label_y)", "Method": "Green channel contrast print ratio", "Decision Boundary": "Print ratio < 0.60 (Skipped if no label)"},
+            {"ID": "T6", "Defect Category": "Crooked Label", "ROI Alignment": "Upper strip on (cx, label_y)", "Method": "Green channel peak horizontal white %", "Decision Boundary": "Peak row white <= 46.0% (Skipped if no label)"},
+            {"ID": "T7", "Defect Category": "Deformed Bottle", "ROI Alignment": "Shoulder centered on cx", "Method": "Morphology, regionprops & signed Hough angles", "Decision Boundary": "Ratio/area anomaly or angle outside [21°, 28.5°]"},
+        ]
+        st.dataframe(pd.DataFrame(spec_rows), width="stretch", hide_index=True)

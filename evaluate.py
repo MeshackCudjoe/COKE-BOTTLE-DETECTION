@@ -1,7 +1,10 @@
 """
 Comprehensive Evaluation Engine for Bottle Defect Detection.
-Evaluates detector performance across all dataset categories, computing precision,
-recall, F1-scores, confusion matrices, and detailed CSV logs with stratified train/test support.
+Evaluates both:
+  1. Preliminary Coca-Cola Bottle Presence Detection (Bottle vs MissingBottle)
+  2. All 7 Fault Detectors + Overall Conformance across bottle images,
+     computing precision, recall, F1-scores, confusion matrices, and CSV logs
+     with stratified train/test support.
 """
 
 from __future__ import annotations
@@ -9,14 +12,14 @@ import os
 import argparse
 import json
 import random
-from typing import Dict, List, Tuple, Any, Optional
+from typing import Dict, List, Tuple, Any
 import numpy as np
 import pandas as pd
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-from src.bottle_inspector import BottleInspector, InspectorConfig, FaultStatus
+from src.bottle_inspector import BottleInspector, InspectionVerdict
 
 
 FAULT_KEYS = [
@@ -65,9 +68,8 @@ def get_ground_truth(folder_name: str, filename: str) -> Dict[str, int]:
             gt["underfilled"] = 1
         elif "overfilled" in filename.lower():
             gt["overfilled"] = 1
-    elif folder_name == "Normal":
-        pass  # All zeros
-    # MissingBottle and SideBottles are exploratory datasets
+    elif folder_name in ("Normal", "SideBottles"):
+        pass  # Conforming center bottle
     return gt
 
 
@@ -83,13 +85,15 @@ def collect_dataset(data_dir: str) -> List[Dict[str, Any]]:
                 rel_path = os.path.relpath(os.path.join(root, f), data_dir)
                 full_path = os.path.join(root, f)
                 gt = get_ground_truth(folder_name, f)
+                is_bottle_gt = 0 if folder_name == "MissingBottle" else 1
                 records.append({
                     "full_path": full_path,
                     "rel_path": rel_path,
                     "filename": f,
                     "folder": folder_name,
                     "gt": gt,
-                    "is_defective_gt": int(any(v == 1 for v in gt.values()))
+                    "is_bottle_gt": is_bottle_gt,
+                    "is_defective_gt": int(any(v == 1 for v in gt.values())),
                 })
 
     return records
@@ -98,7 +102,7 @@ def collect_dataset(data_dir: str) -> List[Dict[str, Any]]:
 def stratified_split(
     records: List[Dict[str, Any]],
     train_ratio: float = 0.70,
-    seed: int = 42
+    seed: int = 42,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """
     Perform stratified train/test split balanced across dataset folders.
@@ -110,7 +114,7 @@ def stratified_split(
         by_folder.setdefault(r["folder"], []).append(r)
 
     train_set, test_set = [], []
-    for folder, items in by_folder.items():
+    for _, items in by_folder.items():
         shuffled = list(items)
         rng.shuffle(shuffled)
         n_train = max(1, int(round(len(shuffled) * train_ratio))) if len(shuffled) > 1 else len(shuffled)
@@ -121,7 +125,7 @@ def stratified_split(
 
 
 def compute_binary_metrics(y_true: List[int], y_pred: List[int]) -> Dict[str, float]:
-    """Compute precision, recall, F1, accuracy, and confusion counts."""
+    """Compute precision, recall, F1, accuracy, FPR, FNR, and confusion counts."""
     tp = sum(1 for yt, yp in zip(y_true, y_pred) if yt == 1 and yp == 1)
     fp = sum(1 for yt, yp in zip(y_true, y_pred) if yt == 0 and yp == 1)
     tn = sum(1 for yt, yp in zip(y_true, y_pred) if yt == 0 and yp == 0)
@@ -131,6 +135,8 @@ def compute_binary_metrics(y_true: List[int], y_pred: List[int]) -> Dict[str, fl
     recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
     f1 = (2 * precision * recall) / (precision + recall) if (precision + recall) > 0 else 0.0
     accuracy = (tp + tn) / max(1, len(y_true))
+    fpr = fp / (fp + tn) if (fp + tn) > 0 else 0.0
+    fnr = fn / (fn + tp) if (fn + tp) > 0 else 0.0
 
     return {
         "tp": tp,
@@ -141,33 +147,38 @@ def compute_binary_metrics(y_true: List[int], y_pred: List[int]) -> Dict[str, fl
         "recall": round(recall, 4),
         "f1": round(f1, 4),
         "accuracy": round(accuracy, 4),
+        "fpr": round(fpr, 4),
+        "fnr": round(fnr, 4),
         "total": len(y_true),
     }
 
 
 def plot_confusion_matrices(
     results_df: pd.DataFrame,
-    output_path: str
+    output_path: str,
 ) -> None:
-    """Plot multi-panel confusion matrices for all fault detectors."""
-    fig, axes = plt.subplots(2, 4, figsize=(18, 9))
+    """Plot multi-panel confusion matrices for bottle presence and all fault detectors."""
+    fig, axes = plt.subplots(3, 3, figsize=(15, 13))
     axes = axes.flatten()
 
-    all_keys = FAULT_KEYS + ["overall_defect"]
-    display_titles = [FAULT_DISPLAY_NAMES[k] for k in FAULT_KEYS] + ["Overall Defective"]
+    bottle_df = results_df[results_df["bottle_present_gt"] == 1]
 
-    for idx, (key, title) in enumerate(zip(all_keys, display_titles)):
+    panels = [("bottle_present", "Bottle Presence (All N)", results_df)] + [
+        (k, FAULT_DISPLAY_NAMES[k], bottle_df) for k in FAULT_KEYS
+    ] + [("overall_defect", "Overall Defective (Bottles)", bottle_df)]
+
+    for idx, (key, title, sub_df) in enumerate(panels):
         ax = axes[idx]
-        yt = results_df[f"{key}_gt"].tolist()
-        yp = results_df[f"{key}_pred"].tolist()
+        yt = sub_df[f"{key}_gt"].tolist()
+        yp = sub_df[f"{key}_pred"].tolist()
         metrics = compute_binary_metrics(yt, yp)
 
         matrix = np.array([
             [metrics["tn"], metrics["fp"]],
-            [metrics["fn"], metrics["tp"]]
+            [metrics["fn"], metrics["tp"]],
         ])
 
-        cax = ax.matshow(matrix, cmap=plt.cm.Blues, alpha=0.85)
+        ax.matshow(matrix, cmap=plt.cm.Reds if key == "overall_defect" else plt.cm.Blues, alpha=0.85)
 
         for i in range(2):
             for j in range(2):
@@ -177,9 +188,9 @@ def plot_confusion_matrices(
 
         ax.set_xticks([0, 1])
         ax.set_yticks([0, 1])
-        ax.set_xticklabels(["Pred Neg", "Pred Pos"], fontsize=10)
-        ax.set_yticklabels(["True Neg", "True Pos"], fontsize=10)
-        ax.set_title(f"{title}\nF1: {metrics['f1']:.3f} | Acc: {metrics['accuracy']:.1%}", fontsize=11, pad=12)
+        ax.set_xticklabels(["Pred Neg", "Pred Pos"], fontsize=9)
+        ax.set_yticklabels(["True Neg", "True Pos"], fontsize=9)
+        ax.set_title(f"{title}\nF1: {metrics['f1']:.3f} | Acc: {metrics['accuracy']:.1%}", fontsize=10, pad=10)
 
     plt.tight_layout()
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
@@ -192,7 +203,7 @@ def run_evaluation(
     config_path: str,
     output_dir: str,
     split_ratio: float = 0.0,
-    seed: int = 42
+    seed: int = 42,
 ) -> Dict[str, Any]:
     """Execute complete dataset evaluation."""
     os.makedirs(output_dir, exist_ok=True)
@@ -202,9 +213,8 @@ def run_evaluation(
     if not records:
         raise RuntimeError(f"No valid images found in {data_dir}")
 
-    # Assign train/test split labels
     if split_ratio > 0.0:
-        train_records, test_records = stratified_split(records, split_ratio, seed)
+        train_records, _ = stratified_split(records, split_ratio, seed)
         train_paths = {r["full_path"] for r in train_records}
         for r in records:
             r["split"] = "train" if r["full_path"] in train_paths else "test"
@@ -212,7 +222,6 @@ def run_evaluation(
         for r in records:
             r["split"] = "all"
 
-    # Run inspection over each sample
     results_rows = []
     latencies = []
 
@@ -221,7 +230,7 @@ def run_evaluation(
         res = inspector.inspect(full_path)
         gt = r["gt"]
 
-        # Parse detector predictions
+        bottle_pred = 1 if (res.bottle_detection is not None and res.bottle_detection.is_present) else 0
         pred_cap = 1 if res.cap.is_fault else 0
         pred_underfilled = 1 if res.fill_level.message == "Under-filled" else 0
         pred_overfilled = 1 if res.fill_level.message == "Over-filled" else 0
@@ -229,7 +238,7 @@ def run_evaluation(
         pred_no_print = 1 if res.label_print.is_fault else 0
         pred_not_straight = 1 if res.label_straight.is_fault else 0
         pred_deformed = 1 if res.deformed.is_fault else 0
-        pred_defective = 1 if not res.is_conforming else 0
+        pred_defective = 1 if (res.overall_verdict == InspectionVerdict.FAIL) else 0
 
         latencies.append(res.execution_time_ms)
 
@@ -237,7 +246,11 @@ def run_evaluation(
             "image": r["filename"],
             "folder": r["folder"],
             "split": r["split"],
-            "is_conforming_gt": 1 - r["is_defective_gt"],
+            "verdict": res.overall_verdict.value,
+            "bottle_present_gt": r["is_bottle_gt"],
+            "bottle_present_pred": bottle_pred,
+            "bottle_conf": round(res.bottle_detection.confidence, 4) if res.bottle_detection else 0.0,
+            "is_conforming_gt": int(r["is_bottle_gt"] == 1 and r["is_defective_gt"] == 0),
             "is_conforming_pred": int(res.is_conforming),
             "overall_defect_gt": r["is_defective_gt"],
             "overall_defect_pred": pred_defective,
@@ -259,55 +272,62 @@ def run_evaluation(
             "deformed_gt": gt["deformed"],
             "deformed_pred": pred_deformed,
             "deform_val": round(res.deformed.metric_value, 2),
-            "execution_time_ms": round(res.execution_time_ms, 2)
+            "execution_time_ms": round(res.execution_time_ms, 2),
         })
 
     df = pd.DataFrame(results_rows)
-
-    # Save detailed CSV
     csv_path = os.path.join(output_dir, "results.csv")
     df.to_csv(csv_path, index=False)
 
-    # Save Confusion Matrix plot
     cm_path = os.path.join(output_dir, "confusion_matrices.png")
     plot_confusion_matrices(df, cm_path)
 
-    # Compute aggregate metrics per subset
     subsets_to_eval = ["all"] if split_ratio == 0.0 else ["train", "test", "all"]
     summary_report: Dict[str, Any] = {
         "dataset_total": len(df),
+        "bottle_images_total": int((df["bottle_present_gt"] == 1).sum()),
+        "missing_bottle_images_total": int((df["bottle_present_gt"] == 0).sum()),
         "mean_latency_ms": round(float(np.mean(latencies)), 2),
-        "subsets": {}
+        "subsets": {},
     }
 
     for sub in subsets_to_eval:
         sub_df = df if sub == "all" else df[df["split"] == sub]
-        sub_metrics = {}
+        bottle_sub_df = sub_df[sub_df["bottle_present_gt"] == 1]
 
+        sub_metrics = {
+            "bottle_presence": compute_binary_metrics(
+                sub_df["bottle_present_gt"].tolist(),
+                sub_df["bottle_present_pred"].tolist(),
+            )
+        }
         for key in FAULT_KEYS + ["overall_defect"]:
-            yt = sub_df[f"{key}_gt"].tolist()
-            yp = sub_df[f"{key}_pred"].tolist()
+            yt = bottle_sub_df[f"{key}_gt"].tolist()
+            yp = bottle_sub_df[f"{key}_pred"].tolist()
             sub_metrics[key] = compute_binary_metrics(yt, yp)
 
         summary_report["subsets"][sub] = {
             "sample_count": len(sub_df),
-            "metrics": sub_metrics
+            "bottle_count": len(bottle_sub_df),
+            "metrics": sub_metrics,
         }
 
-    # Save JSON summary
     json_path = os.path.join(output_dir, "evaluation_summary.json")
     with open(json_path, "w", encoding="utf-8") as f:
         json.dump(summary_report, f, indent=2)
 
-    # Format Console Output Table
-    print("\n" + "=" * 90)
-    print(f"BOTTLE INSPECTOR EVALUATION REPORT ({len(df)} images, Latency: {summary_report['mean_latency_ms']} ms/image)")
-    print("=" * 90)
+    print("\n" + "=" * 92)
+    print(f"BOTTLE INSPECTOR EVALUATION REPORT ({len(df)} images, Mean Latency: {summary_report['mean_latency_ms']} ms/image)")
+    print("=" * 92)
 
     for sub, sub_info in summary_report["subsets"].items():
-        print(f"\n--- SUBSET: {sub.upper()} (N = {sub_info['sample_count']}) ---")
-        print(f"{'Fault Category':<25s} | {'Precision':<10s} | {'Recall':<10s} | {'F1-Score':<10s} | {'Accuracy':<10s} | {'TP/FP/TN/FN'}")
-        print("-" * 90)
+        print(f"\n--- SUBSET: {sub.upper()} (Total N = {sub_info['sample_count']}, Bottles = {sub_info['bottle_count']}) ---")
+        print(f"{'Checkpoint':<25s} | {'Precision':<10s} | {'Recall':<10s} | {'F1-Score':<10s} | {'Accuracy':<10s} | {'TP/FP/TN/FN'}")
+        print("-" * 92)
+
+        bp = sub_info["metrics"]["bottle_presence"]
+        print(f"{'Bottle Presence':<25s} | {bp['precision']:<10.4f} | {bp['recall']:<10.4f} | {bp['f1']:<10.4f} | {bp['accuracy']:<10.1%} | {bp['tp']}/{bp['fp']}/{bp['tn']}/{bp['fn']}")
+        print("-" * 92)
 
         for key in FAULT_KEYS:
             m = sub_info["metrics"][key]
@@ -317,14 +337,14 @@ def run_evaluation(
 
         ov = sub_info["metrics"]["overall_defect"]
         counts_ov = f"{ov['tp']}/{ov['fp']}/{ov['tn']}/{ov['fn']}"
-        print("-" * 90)
+        print("-" * 92)
         print(f"{'OVERALL DEFECTIVE':<25s} | {ov['precision']:<10.4f} | {ov['recall']:<10.4f} | {ov['f1']:<10.4f} | {ov['accuracy']:<10.1%} | {counts_ov}")
 
     print("\nArtifacts Saved:")
     print(f"  - CSV Results:        {csv_path}")
     print(f"  - Confusion Matrices: {cm_path}")
     print(f"  - JSON Summary:       {json_path}")
-    print("=" * 90 + "\n")
+    print("=" * 92 + "\n")
 
     return summary_report
 
@@ -343,5 +363,5 @@ if __name__ == "__main__":
         config_path=args.config,
         output_dir=args.output_dir,
         split_ratio=args.split,
-        seed=args.seed
+        seed=args.seed,
     )

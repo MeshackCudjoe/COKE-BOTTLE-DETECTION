@@ -1,63 +1,72 @@
 # ==============================================================================
 # Bottle Inspector Configuration (Hyperparameters, ROIs, and Thresholds)
 # Based on classical computer vision algorithms by Prem Prasad, Manju Basavaraj,
-# and Oliver Sehou (2019), modernized and parameterized.
+# and Oliver Sehou (2019), modernized, bottle-localized, and calibrated.
 # ==============================================================================
 
-version: "2.0.0"
+version: "3.0.0"
+
+# ------------------------------------------------------------------------------
+# 0. Preliminary Bottle Validation & Localization Stage
+# ------------------------------------------------------------------------------
+bottle_detection:
+  enabled: true
+  min_confidence: 0.60
+  uncertain_confidence: 0.38
+  min_sharpness_lap_var: 55.0
+  min_image_dim: 64
 
 # ------------------------------------------------------------------------------
 # 1. Cap Inspection (T1 / 6-CapMissing)
-# Logic: Focus window on bottle neck/cap area. Compute sum of pixel intensities.
-# If cap is missing, background light passes through (high intensity sum).
+# Logic: Bottle-centered window on closure neck. Computes background-normalized
+# intensity sum. Missing cap exposes backdrop illumination (> threshold).
 # ------------------------------------------------------------------------------
 cap:
   enabled: true
   roi_factors:
     height_ratio: 0.18    # 18% of image height
     width_ratio: 0.33     # 33% of image width
-    x_offset_ratio: 0.333 # W / 3
+    x_offset_ratio: 0.333 # Fallback when bottle center is not supplied
     y_start: 0
   threshold_intensity_sum: 1170000.0
   color_space: "grayscale"
 
 # ------------------------------------------------------------------------------
 # 2. Fill Level Inspection (T2 / 2-OverFilled, T3 / 1-UnderFilled)
-# Logic: Crop meniscus window, calculate histogram of dark liquid pixels (0..150).
-# Less dark pixels = underfilled; more dark pixels = overfilled.
+# Logic: Bottle-centered meniscus window, histogram count of dark liquid pixels.
+# Calibrated across all non-overfilled bottles (max ~6765) vs 2-OverFilled (>=8685).
 # ------------------------------------------------------------------------------
 fill_level:
   enabled: true
   roi:
-    x_offset_ratio: 0.333 # W / 3
-    y_start: 60           # 1-indexed MATLAB 60 -> 0-indexed 59
+    x_offset_ratio: 0.333
+    y_start: 60
     width: 120
     height: 115
   dark_pixel_max_val: 150
   underfilled_threshold: 3500
-  overfilled_threshold: 5500
+  overfilled_threshold: 7500
   color_space: "grayscale"
 
 # ------------------------------------------------------------------------------
 # 3. Label Presence Inspection (T4 / 3-NoLabel)
-# Logic: Crop label body region on Red channel. Red label gives higher bright
-# pixel response. If dark pixels > bright pixels, label is missing.
+# Logic: Bottle-centered label body window on Red channel.
+# If dark pixels (<=150) > bright pixels (>150), label is missing.
 # ------------------------------------------------------------------------------
 label:
   enabled: true
   roi:
-    x_start: 100          # 1-indexed MATLAB 100 -> 0-indexed 99
-    y_start: 170          # 1-indexed MATLAB 170 -> 0-indexed 169
+    x_start: 100
+    y_start: 170
     width: 125
     height: 116
   dark_pixel_threshold: 150
-  channel: "red"          # Red channel of RGB
+  channel: "red"
 
 # ------------------------------------------------------------------------------
 # 4. Label Print Inspection (T5 / 4-NoLabelPrint)
-# Logic: White logo text against red background on Red channel.
-# Measure proportion of pixels with intensity <= 200.
-# Unprinted / blank label has significantly lower ratio (< 0.30).
+# Logic: Green channel contrast (per Prasad et al. Section 5.4).
+# Printed labels have dark green-channel ratio 0.71..0.97 vs blank 0.34..0.49.
 # ------------------------------------------------------------------------------
 label_print:
   enabled: true
@@ -67,11 +76,11 @@ label_print:
     width: 125
     height: 116
   dark_pixel_threshold: 200
-  min_print_ratio: 0.30
-  channel: "red"
+  min_print_ratio: 0.60
+  channel: "green"
 
 # ------------------------------------------------------------------------------
-# Preprocessing & Lighting Normalization (Optional)
+# Preprocessing & Lighting Normalization
 # ------------------------------------------------------------------------------
 preprocessing:
   normalize_illumination: false
@@ -79,9 +88,8 @@ preprocessing:
 
 # ------------------------------------------------------------------------------
 # 5. Label Straightness Inspection (T6 / 5-LabelNotStraight)
-# Logic: Green channel crop of top label boundary. Threshold at 200.
-# Straight horizontal label has continuous white boundary (> 11.5% in top 25 rows).
-# Tilted/crooked label cuts through window, dropping white pixel percentage.
+# Logic: Green channel upper label boundary band aligned to localized label top.
+# Measures peak horizontal row white border percentage (> 46.0% when straight).
 # ------------------------------------------------------------------------------
 label_straight:
   enabled: true
@@ -94,17 +102,15 @@ label_straight:
     x_start: 1
     y_start: 1
     width: 125
-    height: 25
-  binarize_threshold: 200
-  min_white_percentage: 11.5
+    height: 44
+  binarize_threshold: 185
+  min_white_percentage: 46.0
   channel: "green"
 
 # ------------------------------------------------------------------------------
 # 6. Deformed Bottle Inspection (T7 / 7-DeformedBottle)
-# Logic: Green channel contour mask of bottle sidewalls. Threshold dark region (<100),
-# fill morphological holes, remove small objects (<1000 px).
-# Normal bottle has MajorAxis / MinorAxis between 3.4 and 3.9 and Area > 4000.
-# Deformed bottles either have abnormal aspect ratio, area < 4000, or tilted Hough lines.
+# Logic: Green channel contour mask of bottle sidewalls, hole filling, regionprops
+# and signed-angle Hough line check ([-90, 90) deg matching MATLAB hough()).
 # ------------------------------------------------------------------------------
 deformed:
   enabled: true
@@ -115,12 +121,12 @@ deformed:
     height: 115
   dark_threshold: 100
   min_component_area: 1000
-  normal_ratio_min: 3.4
-  normal_ratio_max: 3.9
+  normal_ratio_min: 3.15
+  normal_ratio_max: 3.95
   normal_area_min: 4000
-  deformed_ratio_min: 3.0
-  deformed_ratio_max: 3.9
-  deformed_area_max: 4000
+  deformed_ratio_min: 2.50
+  deformed_ratio_max: 3.95
+  deformed_area_max: 3600
   hough_canny_low: 50
   hough_canny_high: 150
   hough_threshold: 20

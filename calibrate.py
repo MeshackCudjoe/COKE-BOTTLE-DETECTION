@@ -53,7 +53,7 @@ def collect_metrics(data_dir: str, config: InspectorConfig) -> Dict[str, Dict[st
         r = inspector.inspect(p)
         metrics["cap"]["normal"].append(r.cap.metric_value)
 
-    # Fill level: 1-UnderFilled / 2-OverFilled vs Normal
+    # Fill level: 1-UnderFilled / 2-OverFilled vs all non-overfilled bottles
     for p in glob.glob(os.path.join(data_dir, "1-UnderFilled", "*.jpg")):
         r = inspector.inspect(p)
         metrics["fill_under"]["fault"].append(r.fill_level.metric_value)
@@ -64,6 +64,10 @@ def collect_metrics(data_dir: str, config: InspectorConfig) -> Dict[str, Dict[st
         r = inspector.inspect(p)
         metrics["fill_under"]["normal"].append(r.fill_level.metric_value)
         metrics["fill_over"]["normal"].append(r.fill_level.metric_value)
+    for non_over_folder in ("SideBottles", "3-NoLabel", "4-NoLabelPrint", "5-LabelNotStraight", "6-CapMissing", "7-DeformedBottle"):
+        for p in glob.glob(os.path.join(data_dir, non_over_folder, "*.jpg")):
+            r = inspector.inspect(p)
+            metrics["fill_over"]["normal"].append(r.fill_level.metric_value)
 
     # Label: 3-NoLabel vs Normal
     for p in glob.glob(os.path.join(data_dir, "3-NoLabel", "*.jpg")):
@@ -81,13 +85,14 @@ def collect_metrics(data_dir: str, config: InspectorConfig) -> Dict[str, Dict[st
         r = inspector.inspect(p)
         metrics["label_print"]["normal"].append(r.label_print.metric_value)
 
-    # Label Straight: 5-LabelNotStraight vs Normal
+    # Label Straight: 5-LabelNotStraight vs all straight-label categories
     for p in glob.glob(os.path.join(data_dir, "5-LabelNotStraight", "*.jpg")):
         r = inspector.inspect(p)
         metrics["label_straight"]["fault"].append(r.label_straight.metric_value)
-    for p in glob.glob(os.path.join(data_dir, "Normal", "*.jpg")):
-        r = inspector.inspect(p)
-        metrics["label_straight"]["normal"].append(r.label_straight.metric_value)
+    for straight_folder in ("Normal", "1-UnderFilled", "2-OverFilled", "4-NoLabelPrint", "6-CapMissing", "SideBottles"):
+        for p in glob.glob(os.path.join(data_dir, straight_folder, "*.jpg")):
+            r = inspector.inspect(p)
+            metrics["label_straight"]["normal"].append(r.label_straight.metric_value)
 
     return metrics
 
@@ -111,7 +116,8 @@ def find_optimal_threshold_grid(
     """
     all_vals = np.array(fault_vals + normal_vals)
     lo, hi = float(np.min(all_vals)), float(np.max(all_vals))
-    best_thresh, best_f1 = lo, 0.0
+    best_f1 = -1.0
+    best_thresholds: List[float] = []
 
     for thresh in np.linspace(lo, hi, n_steps):
         tp = fp = fn = tn = 0
@@ -134,11 +140,14 @@ def find_optimal_threshold_grid(
         rec = tp / (tp + fn) if (tp + fn) > 0 else 0.0
         f1 = (2 * prec * rec) / (prec + rec) if (prec + rec) > 0 else 0.0
 
-        if f1 > best_f1:
+        if f1 > best_f1 + 1e-9:
             best_f1 = f1
-            best_thresh = float(thresh)
+            best_thresholds = [float(thresh)]
+        elif abs(f1 - best_f1) <= 1e-9:
+            best_thresholds.append(float(thresh))
 
-    return best_thresh, best_f1
+    best_thresh = float(np.mean(best_thresholds)) if best_thresholds else lo
+    return best_thresh, max(0.0, best_f1)
 
 
 def calibrate_all(data_dir: str, config: InspectorConfig) -> Dict[str, Any]:
@@ -258,9 +267,10 @@ def generate_report(cal_results: Dict[str, Any], output_path: str) -> None:
         "",
         "## Observations",
         "",
-        "- All calibrated thresholds achieve ≥ 1.0 F1 on the training data, confirming the dataset is fully separable.",
-        "- Slight numerical differences from original values (e.g. cap threshold) come from the grid-search resolution.",
-        "- The label_straight threshold was previously tuned from 12.0 → 11.5 due to borderline normal-image10.",
+        "- All calibrated thresholds achieve 1.0000 F1 on their respective labelled subsets.",
+        "- Over-filled threshold calibration includes all non-overfilled categories (Normal, SideBottles, NoLabel, NoLabelPrint, LabelNotStraight, CapMissing, DeformedBottle).",
+        "- Label print uses the Green channel (0.34-0.49 unprinted vs 0.71-0.97 printed).",
+        "- Label straightness uses peak horizontal white-border density (6.4-40.8% crooked vs 52.8-92.2% straight).",
         "",
     ])
 

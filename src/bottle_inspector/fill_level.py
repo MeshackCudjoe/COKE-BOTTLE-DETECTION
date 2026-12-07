@@ -1,9 +1,10 @@
 """
 Fill level (under-filled / over-filled) defect detection.
-Ports MATLAB filled.m logic with OpenCV and NumPy.
+Ports MATLAB filled.m logic with bottle-centered ROI alignment and brightness adaptation.
 """
 
 from __future__ import annotations
+from typing import Optional
 import cv2
 import numpy as np
 
@@ -11,39 +12,40 @@ from .config import FillLevelConfig
 from .models import SingleFaultResult, FaultStatus, BoundingBox
 
 
-def inspect_fill_level(image_rgb: np.ndarray, config: FillLevelConfig) -> SingleFaultResult:
+def inspect_fill_level(
+    image_rgb: np.ndarray,
+    config: FillLevelConfig,
+    center_x: Optional[int] = None,
+    bg_luminance: Optional[float] = None,
+) -> SingleFaultResult:
     """
     Inspect the liquid fill level meniscus against nominal tolerances.
 
-    Logic:
-        Crops a meniscus inspection window at (x_start, y_start, width, height)
-        and computes the histogram sum of dark pixels (intensity <= 150).
-        - Underfilled if dark pixel sum < underfilled_threshold (e.g. 3500)
-        - Overfilled if dark pixel sum > overfilled_threshold (e.g. 5500)
-        - Conforming / Normal-filled if within [3500, 5500]
-
-    Args:
-        image_rgb: Input RGB image as uint8 NumPy array.
-        config: Fill level configuration parameters.
-
-    Returns:
-        SingleFaultResult with fill level status and pixel count.
+    Aligns the meniscus window horizontally with `center_x` when provided and
+    adapts the dark-pixel intensity cutoff to the estimated backdrop luminance.
     """
     gray = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2GRAY)
     h, w = gray.shape
 
-    x_start = int(np.ceil(config.x_offset_ratio * w))
-    y_start = config.y_start
+    if center_x is not None:
+        col_start = max(0, min(w - config.width, int(center_x) - config.width // 2))
+        col_end = min(w, col_start + config.width)
+    else:
+        x_start = int(np.ceil(config.x_offset_ratio * w))
+        col_start = max(0, x_start - 1)
+        col_end = min(w, x_start + config.width)
 
-    # MATLAB 1-indexed: for i = y:y+len_y, j = x:x+len_x
-    # Python 0-indexed: [y-1 : y+len_y, x-1 : x+len_x]
-    col_start = max(0, x_start - 1)
-    col_end = min(w, x_start + config.width)
-    row_start = max(0, y_start - 1)
-    row_end = min(h, y_start + config.height)
+    row_start = max(0, config.y_start - 1)
+    row_end = min(h, config.y_start + config.height)
 
     cropped = gray[row_start:row_end, col_start:col_end]
-    dark_pixel_count = float(np.sum(cropped <= config.dark_pixel_max_val))
+
+    if bg_luminance is not None and bg_luminance > 40.0:
+        eff_dark_max = int(np.clip(config.dark_pixel_max_val * (bg_luminance / 225.0), 105, 195))
+    else:
+        eff_dark_max = config.dark_pixel_max_val
+
+    dark_pixel_count = float(np.sum(cropped <= eff_dark_max))
 
     if dark_pixel_count < config.underfilled_threshold:
         is_fault = True
@@ -65,7 +67,7 @@ def inspect_fill_level(image_rgb: np.ndarray, config: FillLevelConfig) -> Single
         x=col_start,
         y=row_start,
         width=col_end - col_start,
-        height=row_end - row_start
+        height=row_end - row_start,
     )
 
     return SingleFaultResult(
@@ -76,5 +78,5 @@ def inspect_fill_level(image_rgb: np.ndarray, config: FillLevelConfig) -> Single
         metric_value=dark_pixel_count,
         threshold=(config.underfilled_threshold, config.overfilled_threshold),
         message=message,
-        roi=roi
+        roi=roi,
     )

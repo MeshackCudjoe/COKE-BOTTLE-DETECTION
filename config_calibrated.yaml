@@ -1,4 +1,10 @@
-version: 2.0.0
+version: 3.0.0
+bottle_detection:
+  enabled: true
+  min_confidence: 0.6
+  uncertain_confidence: 0.38
+  min_sharpness_lap_var: 55.0
+  min_image_dim: 64
 cap:
   enabled: true
   roi_factors:
@@ -6,7 +12,7 @@ cap:
     width_ratio: 0.33
     x_offset_ratio: 0.333
     y_start: 0
-  threshold_intensity_sum: 1123131.7
+  threshold_intensity_sum: 1151458.3
   color_space: grayscale
 fill_level:
   enabled: true
@@ -16,8 +22,8 @@ fill_level:
     width: 120
     height: 115
   dark_pixel_max_val: 150
-  underfilled_threshold: 1647.4
-  overfilled_threshold: 4737.4
+  underfilled_threshold: 3069.4
+  overfilled_threshold: 7721.3
   color_space: grayscale
 label:
   enabled: true
@@ -36,8 +42,8 @@ label_print:
     width: 125
     height: 116
   dark_pixel_threshold: 200
-  min_print_ratio: 0.2778
-  channel: red
+  min_print_ratio: 0.6399
+  channel: green
 preprocessing:
   normalize_illumination: false
   target_luminance: 140.0
@@ -52,9 +58,9 @@ label_straight:
     x_start: 1
     y_start: 1
     width: 125
-    height: 25
-  binarize_threshold: 200
-  min_white_percentage: 11.53
+    height: 44
+  binarize_threshold: 185
+  min_white_percentage: 45.93
   channel: green
 deformed:
   enabled: true
@@ -65,12 +71,12 @@ deformed:
     height: 115
   dark_threshold: 100
   min_component_area: 1000
-  normal_ratio_min: 3.4
-  normal_ratio_max: 3.9
+  normal_ratio_min: 3.15
+  normal_ratio_max: 3.95
   normal_area_min: 4000
-  deformed_ratio_min: 3.0
-  deformed_ratio_max: 3.9
-  deformed_area_max: 4000
+  deformed_ratio_min: 2.5
+  deformed_ratio_max: 3.95
+  deformed_area_max: 3600
   hough_canny_low: 50
   hough_canny_high: 150
   hough_threshold: 20

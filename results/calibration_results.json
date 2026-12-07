@@ -1,37 +1,37 @@
 {
   "cap": {
     "original": 1170000.0,
-    "calibrated": 1123131.7,
+    "calibrated": 1151458.3,
     "f1": 1.0,
     "yaml_key": "cap.threshold_intensity_sum"
   },
   "underfilled": {
     "original": 3500,
-    "calibrated": 1647.4,
+    "calibrated": 3069.4,
     "f1": 1.0,
     "yaml_key": "fill_level.underfilled_threshold"
   },
   "overfilled": {
-    "original": 5500,
-    "calibrated": 4737.4,
+    "original": 7500,
+    "calibrated": 7721.3,
     "f1": 1.0,
     "yaml_key": "fill_level.overfilled_threshold"
   },
   "label": {
     "original": 0.5,
-    "calibrated": 0.2631,
+    "calibrated": 0.5863,
     "f1": 1.0,
     "yaml_key": "label.dark_pixel_threshold (ratio)"
   },
   "label_print": {
-    "original": 0.3,
-    "calibrated": 0.2778,
+    "original": 0.6,
+    "calibrated": 0.6399,
     "f1": 1.0,
     "yaml_key": "label_print.min_print_ratio"
   },
   "label_straight": {
-    "original": 11.5,
-    "calibrated": 11.53,
+    "original": 46.0,
+    "calibrated": 45.93,
     "f1": 1.0,
     "yaml_key": "label_straight.min_white_percentage"
   }

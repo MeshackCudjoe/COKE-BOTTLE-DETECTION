@@ -5,8 +5,17 @@ Configuration loader and validator for bottle inspector hyperparameters.
 from __future__ import annotations
 import os
 from dataclasses import dataclass
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 import yaml
+
+
+@dataclass
+class BottleDetectionConfig:
+    enabled: bool = True
+    min_confidence: float = 0.60
+    uncertain_confidence: float = 0.38
+    min_sharpness_lap_var: float = 55.0
+    min_image_dim: int = 64
 
 
 @dataclass
@@ -103,6 +112,7 @@ class DeformedConfig:
 class InspectorConfig:
     """Root configuration holding all sub-module settings."""
     version: str
+    bottle_detection: BottleDetectionConfig
     preprocessing: PreprocessingConfig
     cap: CapConfig
     fill_level: FillLevelConfig
@@ -126,6 +136,15 @@ class InspectorConfig:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "InspectorConfig":
         """Construct typed InspectorConfig from dictionary."""
+        bd_data = data.get("bottle_detection", {})
+        bd_cfg = BottleDetectionConfig(
+            enabled=bool(bd_data.get("enabled", True)),
+            min_confidence=float(bd_data.get("min_confidence", 0.60)),
+            uncertain_confidence=float(bd_data.get("uncertain_confidence", 0.38)),
+            min_sharpness_lap_var=float(bd_data.get("min_sharpness_lap_var", 55.0)),
+            min_image_dim=int(bd_data.get("min_image_dim", 64)),
+        )
+
         pre_data = data.get("preprocessing", {})
         pre_cfg = PreprocessingConfig(
             normalize_illumination=bool(pre_data.get("normalize_illumination", False)),
@@ -154,7 +173,7 @@ class InspectorConfig:
             height=int(fill_roi.get("height", 115)),
             dark_pixel_max_val=int(fill_data.get("dark_pixel_max_val", 150)),
             underfilled_threshold=int(fill_data.get("underfilled_threshold", 3500)),
-            overfilled_threshold=int(fill_data.get("overfilled_threshold", 5500)),
+            overfilled_threshold=int(fill_data.get("overfilled_threshold", 7500)),
             color_space=fill_data.get("color_space", "grayscale"),
         )
 
@@ -179,8 +198,8 @@ class InspectorConfig:
             width=int(print_roi.get("width", 125)),
             height=int(print_roi.get("height", 116)),
             dark_pixel_threshold=int(print_data.get("dark_pixel_threshold", 200)),
-            min_print_ratio=float(print_data.get("min_print_ratio", 0.30)),
-            channel=print_data.get("channel", "red"),
+            min_print_ratio=float(print_data.get("min_print_ratio", 0.60)),
+            channel=print_data.get("channel", "green"),
         )
 
         straight_data = data["label_straight"]
@@ -195,9 +214,9 @@ class InspectorConfig:
             sub_crop_x=int(straight_sub.get("x_start", 1)),
             sub_crop_y=int(straight_sub.get("y_start", 1)),
             sub_crop_width=int(straight_sub.get("width", 125)),
-            sub_crop_height=int(straight_sub.get("height", 25)),
-            binarize_threshold=int(straight_data.get("binarize_threshold", 200)),
-            min_white_percentage=float(straight_data.get("min_white_percentage", 12.0)),
+            sub_crop_height=int(straight_sub.get("height", 44)),
+            binarize_threshold=int(straight_data.get("binarize_threshold", 185)),
+            min_white_percentage=float(straight_data.get("min_white_percentage", 46.0)),
             channel=straight_data.get("channel", "green"),
         )
 
@@ -224,7 +243,8 @@ class InspectorConfig:
         )
 
         return cls(
-            version=data.get("version", "2.0.0"),
+            version=data.get("version", "3.0.0"),
+            bottle_detection=bd_cfg,
             preprocessing=pre_cfg,
             cap=cap_cfg,
             fill_level=fill_cfg,

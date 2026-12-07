@@ -46,37 +46,37 @@ The detection engine executes a multi-stage sequential inspection pipeline desig
 
 ```mermaid
 flowchart TD
-    A[Input Bottle Image] --> B[Color Channel Separation & Preprocessing]
-    B --> C[Stage 1: Cap Inspection]
-    B --> D[Stage 2: Fill-Level Meniscus Check]
-    B --> E[Stage 3: Label Presence Check]
-    
-    C -->|Intensity Sum > Threshold| C1[Cap Missing ❌]
-    C -->|Intensity Sum <= Threshold| C2[Cap Present ✅]
-    
-    D -->|Hist Sum < Lower Bound| D1[Under-Filled ❌]
-    D -->|Hist Sum > Upper Bound| D2[Over-Filled ❌]
-    D -->|Within Normal Range| D3[Normal Fill Level ✅]
-    
-    E -->|Dark Pixel Dominance| E1[Label Missing ❌]
-    E -->|Bright Pixel Dominance| E2[Label Present ✅]
-    
-    E2 --> F[Stage 4: Label Print Inspection]
-    E2 --> G[Stage 5: Label Straightness Inspection]
-    E1 --> FG_NULL[Skip Print & Straightness: NULL]
-    
-    F -->|Print Ratio < Threshold| F1[Blank Print ❌]
-    F -->|Print Ratio >= Threshold| F2[Print Present ✅]
-    
-    G -->|Top Edge Density <= Threshold| G1[Crooked Label ❌]
-    G -->|Top Edge Density > Threshold| G2[Label Straight ✅]
-    
-    D --> H[Stage 6: Deformation & Geometry Check]
-    H -->|If Under-Filled| H_SKIP[Skip Deformation Check: Meniscus Unreliable]
-    H -->|Morphological Mask & Axis Ratio| H1[Deformed Bottle ❌]
-    H -->|Conforming Silhouette| H2[Normal Contour ✅]
-    
-    C1 & C2 & D1 & D2 & D3 & E1 & E2 & F1 & F2 & G1 & G2 & H1 & H2 --> I[Structured InspectionResult]
+    A[Input Image] --> V{Stage 1: Image Validation}
+    V -->|Empty / Corrupted / Tiny| V_ERR[INVALID IMAGE]
+    V -->|Valid Image| L[Stage 2: Bottle Localization & Presence Gate]
+    L -->|Empty / Unrelated / Non-Coke| L_NO[NO BOTTLE DETECTED]
+    L -->|Blurry / Extreme Exposure| L_UNC[UNCERTAIN]
+    L -->|Valid Target Bottle| B[Align ROIs to Localized Bottle Center]
+
+    B --> C[T1: Cap Inspection]
+    B --> D[T2/T3: Fill-Level Meniscus Check]
+    B --> E[T4: Label Presence Check]
+
+    C -->|Norm Intensity > Threshold| C1[Cap Missing: FAIL]
+    C -->|Norm Intensity <= Threshold| C2[Cap Present: PASS]
+
+    D -->|Hist Sum < 3500| D1[Under-Filled: FAIL]
+    D -->|Hist Sum > 7500| D2[Over-Filled: FAIL]
+    D -->|Within Range| D3[Normal Fill Level: PASS]
+
+    E -->|Dark Pixel Dominance| E1[Label Missing: FAIL]
+    E -->|Bright Red Dominance| E2[Label Present: PASS]
+
+    E2 --> F[T5: Label Print Check - Green Channel]
+    E2 --> G[T6: Label Straightness - Peak White Row]
+    E1 --> FG_SKIP[Skip Print & Straightness: SKIPPED]
+
+    D --> H[T7: Deformation & Signed-Hough Check]
+    H -->|If Under-Filled| H_UNC[Deformation UNCERTAIN]
+    H -->|Abnormal Ratio/Area or Hough Angle| H1[Deformed Bottle: FAIL]
+    H -->|Conforming Contour| H2[Not Deformed: PASS]
+
+    C1 & C2 & D1 & D2 & D3 & E1 & E2 & F & G & FG_SKIP & H_UNC & H1 & H2 --> I[Strict Overall Verdict: PASS / FAIL / UNCERTAIN]
 ```
 
 ---
@@ -109,16 +109,21 @@ cokebottle/
 │   │   ├── __init__.py            # Public package exports
 │   │   ├── config.yaml            # Hyperparameters, ROIs, and thresholds
 │   │   ├── config.py              # Configuration dataclass loader
-│   │   ├── models.py              # Strongly-typed InspectionResult & FaultStatus
-│   │   ├── cap.py                 # Cap detection logic
+│   │   ├── models.py              # Strongly-typed InspectionResult, Verdict & FaultStatus
+│   │   ├── bottle_detector.py     # Stage 1-2 bottle presence validator & localizer
+│   │   ├── artifacts/             # Trained Logistic Regression bottle-presence model
+│   │   ├── cap.py                 # Bottle-centered & illumination-normalized cap check
 │   │   ├── fill_level.py          # Fill level histogram analysis
 │   │   ├── label.py               # Label presence detector
-│   │   ├── label_print.py         # Label text print detector
-│   │   ├── label_straight.py      # Crooked label straightness detector
-│   │   ├── deformed.py            # Silhouette & morphological deformation detector
-│   │   └── inspector.py           # Unified BottleInspector API
+│   │   ├── label_print.py         # Green-channel label text print detector
+│   │   ├── label_straight.py      # Peak-row crooked label straightness detector
+│   │   ├── deformed.py            # Silhouette & signed-Hough deformation detector
+│   │   └── inspector.py           # Unified 3-stage BottleInspector API
 │   └── ml_baseline/               # Machine learning classification baseline
+├── scripts/
+│   └── train_bottle_detector.py   # Leak-free split & training script for bottle gate
 ├── tests/                         # Pytest test suite
+│   ├── test_bottle_presence_and_validation.py # Stage 1-2 validation, non-bottle & multi-defect tests
 │   ├── test_fault_criteria.py     # Ground truth criteria verification (T1–T7)
 │   ├── test_robustness.py         # Photometric & geometric invariance tests
 │   └── test_performance.py        # Latency & throughput SLA benchmarking
@@ -243,20 +248,26 @@ The dataset consists of **129 high-resolution images** collected under controlle
 
 ## 📈 Benchmark Results
 
-Evaluated on the full annotated benchmark dataset ($N=129$ images):
+Evaluated on the full benchmark dataset ($N=129$ images: $120$ bottle images and $9$ `MissingBottle` empty-center frames) using `python evaluate.py`:
 
-| Fault Check | Target Class | Precision | Recall | F1-Score | Accuracy | Mean Latency |
-|-------------|--------------|-----------|--------|----------|----------|--------------|
-| **Cap Missing** | 6-CapMissing | 1.000 | 1.000 | 1.000 | 100.0% | 1.2 ms |
-| **Under-Filled** | 1-UnderFilled | 1.000 | 1.000 | 1.000 | 100.0% | 2.1 ms |
-| **Over-Filled** | 2-OverFilled | 1.000 | 1.000 | 1.000 | 100.0% | 2.1 ms |
-| **No Label** | 3-NoLabel | 1.000 | 1.000 | 1.000 | 100.0% | 1.8 ms |
-| **No Label Print** | 4-NoLabelPrint | 1.000 | 1.000 | 1.000 | 100.0% | 1.9 ms |
-| **Label Not Straight** | 5-LabelNotStraight | 1.000 | 1.000 | 1.000 | 100.0% | 2.4 ms |
-| **Deformed Bottle** | 7-DeformedBottle | 1.000 | 1.000 | 1.000 | 100.0% | 6.8 ms |
-| **Overall Pipeline** | Conforming vs. Non-Conforming | **1.000** | **1.000** | **1.000** | **100.0%** | **~15.5 ms / image** |
+| Checkpoint | Target / Scope | Precision | Recall | F1-Score | Accuracy |
+|---|---|---|---|---|---|
+| **Bottle Presence** | Bottles ($N=120$) vs. `MissingBottle` ($N=9$) | 1.0000 | 1.0000 | 1.0000 | 100.0% |
+| **Cap Missing (T1)** | `6-CapMissing` vs. all other bottles | 1.0000 | 1.0000 | 1.0000 | 100.0% |
+| **Under-Filled (T3)** | `1-UnderFilled` + `Filled` vs. all other bottles | 1.0000 | 1.0000 | 1.0000 | 100.0% |
+| **Over-Filled (T2)** | `2-OverFilled` + `Filled` vs. all other bottles | 1.0000 | 1.0000 | 1.0000 | 100.0% |
+| **Missing Label (T4)** | `3-NoLabel` vs. all other bottles | 1.0000 | 1.0000 | 1.0000 | 100.0% |
+| **No Label Print (T5)** | `4-NoLabelPrint` vs. all other bottles | 1.0000 | 1.0000 | 1.0000 | 100.0% |
+| **Label Not Straight (T6)** | `5-LabelNotStraight` vs. all other bottles | 0.9000 | 1.0000 | 0.9474 | 99.2% |
+| **Deformed Bottle (T7)** | `7-DeformedBottle` vs. all other bottles | 1.0000 | 1.0000 | 1.0000 | 100.0% |
+| **Overall Defective** | Conforming ($39$) vs. Defective ($81$) | **1.0000** | **1.0000** | **1.0000** | **100.0%** |
 
-*Throughput: ~65 bottles per second on standard CPU.*
+*Measured CPU throughput: ~18.3 ms/image (in-memory, 54.5 FPS) / ~25.0 ms/image (with disk I/O), `~208.5 MB` RSS.*
+*Note on T6 (`Label Not Straight`): the single secondary detection outside `5-LabelNotStraight` occurs on `deformedbottle-image002.jpg`, whose crushed vertical crease warps the upper label border.*
+
+### Bottle Presence Model Validation (Leak-Free Split)
+Trained via `python scripts/train_bottle_detector.py` on deduplicated unique source images ($102$ Coca-Cola bottles + $9$ `MissingBottle`, excluding the $18$ exact duplicates in `Filled/`) plus independent synthetic negatives (empty backgrounds, unrelated objects, non-Coca-Cola colored bottles):
+- **Held-out Test Split ($N=69$)**: Accuracy `100.0%`, Precision `1.0000`, Recall `1.0000`, FPR `0.0000`, FNR `0.0000`.
 
 ---
 
