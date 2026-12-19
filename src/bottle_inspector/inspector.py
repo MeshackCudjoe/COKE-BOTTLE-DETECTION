@@ -195,14 +195,35 @@ class BottleInspector:
 
         cx = bd_res.center_x
         lbl_y = bd_res.label_top_y
+        lbl_bot_y = bd_res.label_bottom_y
+        full_h = bd_res.is_full_height
         bg_lum = bd_res.bg_luminance
 
-        cap_result = inspect_cap(canonical_rgb, self.config.cap, center_x=cx, bg_luminance=bg_lum)
-        fill_result = inspect_fill_level(canonical_rgb, self.config.fill_level, center_x=cx, bg_luminance=bg_lum)
+        cap_result = inspect_cap(
+            canonical_rgb,
+            self.config.cap,
+            center_x=cx,
+            bg_luminance=bg_lum,
+            full_height=full_h,
+        )
+        fill_result = inspect_fill_level(
+            canonical_rgb,
+            self.config.fill_level,
+            center_x=cx,
+            bg_luminance=bg_lum,
+            label_top_y=lbl_y,
+            full_height=full_h,
+        )
         is_underfilled = (fill_result.message == "Under-filled")
 
         label_result = inspect_label_presence(
-            canonical_rgb, self.config.label, center_x=cx, label_top_y=lbl_y, bg_luminance=bg_lum
+            canonical_rgb,
+            self.config.label,
+            center_x=cx,
+            label_top_y=lbl_y,
+            bg_luminance=bg_lum,
+            label_bottom_y=lbl_bot_y,
+            full_height=full_h,
         )
         label_is_missing = label_result.is_fault
 
@@ -213,6 +234,8 @@ class BottleInspector:
             center_x=cx,
             label_top_y=lbl_y,
             bg_luminance=bg_lum,
+            label_bottom_y=lbl_bot_y,
+            full_height=full_h,
         )
         straight_result = inspect_label_straight(
             canonical_rgb,
@@ -221,6 +244,7 @@ class BottleInspector:
             center_x=cx,
             label_top_y=lbl_y,
             bg_luminance=bg_lum,
+            full_height=full_h,
         )
         deformed_result = inspect_deformed(
             canonical_rgb,
@@ -228,6 +252,8 @@ class BottleInspector:
             is_underfilled=is_underfilled,
             center_x=cx,
             bg_luminance=bg_lum,
+            label_top_y=lbl_y,
+            is_full_height=full_h,
         )
 
         all_checks = [

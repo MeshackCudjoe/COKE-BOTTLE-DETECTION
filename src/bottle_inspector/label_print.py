@@ -19,6 +19,8 @@ def inspect_label_print(
     center_x: Optional[int] = None,
     label_top_y: Optional[int] = None,
     bg_luminance: Optional[float] = None,
+    label_bottom_y: Optional[int] = None,
+    full_height: bool = False,
 ) -> SingleFaultResult:
     """
     Inspect the label region for blank / unprinted label defect.
@@ -45,16 +47,20 @@ def inspect_label_print(
     channel_idx = 1 if config.channel == "green" else 0
     channel_img = image_rgb[:, :, channel_idx]
 
+    eff_w = 64 if full_height else config.width
     if center_x is not None:
-        col_start = max(0, min(w - config.width, int(center_x) - config.width // 2))
-        col_end = min(w, col_start + config.width)
+        col_start = max(0, min(w - eff_w, int(center_x) - eff_w // 2))
+        col_end = min(w, col_start + eff_w)
     else:
         col_start = max(0, config.x_start - 1)
-        col_end = min(w, config.x_start + config.width)
+        col_end = min(w, config.x_start + eff_w)
 
     y_anchor = int(label_top_y) if label_top_y is not None else config.y_start
     row_start = max(0, min(h - config.height, y_anchor - 1))
-    row_end = min(h, row_start + config.height)
+    if full_height and label_bottom_y is not None and label_bottom_y > row_start + 30:
+        row_end = min(h, int(label_bottom_y) + 1)
+    else:
+        row_end = min(h, row_start + config.height)
 
     cropped = channel_img[row_start:row_end, col_start:col_end]
 

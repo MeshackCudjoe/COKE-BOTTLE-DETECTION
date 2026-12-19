@@ -1,6 +1,6 @@
 {
   "selected_model": "rbf_svm",
-  "feature_count": 36,
+  "feature_count": 37,
   "decision_threshold": 0.62,
   "uncertain_band": [
     0.4,
@@ -12,16 +12,16 @@
     "duplicates_excluded": 18
   },
   "split_sizes": {
-    "train_samples_augmented": 795,
-    "val_samples": 87,
-    "test_samples": 87
+    "train_samples_augmented": 1136,
+    "val_samples": 161,
+    "test_samples": 161
   },
   "validation_comparison": {
     "rbf_svm": {
-      "total": 87,
-      "tp": 22,
+      "total": 161,
+      "tp": 86,
       "fp": 0,
-      "tn": 65,
+      "tn": 75,
       "fn": 0,
       "accuracy": 1.0,
       "precision": 1.0,
@@ -31,10 +31,10 @@
       "false_negative_rate": 0.0
     },
     "mlp": {
-      "total": 87,
-      "tp": 22,
+      "total": 161,
+      "tp": 86,
       "fp": 0,
-      "tn": 65,
+      "tn": 75,
       "fn": 0,
       "accuracy": 1.0,
       "precision": 1.0,
@@ -44,10 +44,10 @@
       "false_negative_rate": 0.0
     },
     "random_forest": {
-      "total": 87,
-      "tp": 22,
+      "total": 161,
+      "tp": 86,
       "fp": 0,
-      "tn": 65,
+      "tn": 75,
       "fn": 0,
       "accuracy": 1.0,
       "precision": 1.0,
@@ -58,10 +58,10 @@
     }
   },
   "held_out_test_metrics": {
-    "total": 87,
-    "tp": 22,
+    "total": 161,
+    "tp": 86,
     "fp": 0,
-    "tn": 65,
+    "tn": 75,
     "fn": 0,
     "accuracy": 1.0,
     "precision": 1.0,
@@ -83,5 +83,5 @@
     "false_positive_rate": 0.0,
     "false_negative_rate": 0.0
   },
-  "mean_classifier_inference_ms": 0.0479
+  "mean_classifier_inference_ms": 0.0188
 }

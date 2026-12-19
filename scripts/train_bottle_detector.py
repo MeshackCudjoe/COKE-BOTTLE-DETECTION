@@ -110,8 +110,107 @@ def stratified_three_way_split(
     return train, val, test
 
 
-def _augment_positive(rgb: np.ndarray, rng: np.random.Generator) -> List[np.ndarray]:
-    """Generate realistic, defect-preserving augmentations for training positives."""
+def _make_black_cap_variant(rgb: np.ndarray) -> np.ndarray:
+    """Recolor red bottle cap(s) in the top closure band to realistic black/charcoal plastic."""
+    out = rgb.copy()
+    bgr = cv2.cvtColor(out, cv2.COLOR_RGB2BGR)
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    cap_band = hsv[:62, :, :]
+    is_red = ((cap_band[:, :, 0] <= 15) | (cap_band[:, :, 0] >= 164)) & (cap_band[:, :, 1] >= 65) & (cap_band[:, :, 2] >= 40)
+    if np.any(is_red):
+        # Preserve cap shading & highlights while mapping hue/sat to dark matte charcoal/black
+        v = cap_band[:, :, 2].astype(np.float32)
+        dark_v = np.clip((v - 40.0) * 0.28 + 18.0, 14, 72).astype(np.uint8)
+        cap_band[is_red, 0] = 0
+        cap_band[is_red, 1] = 12
+        cap_band[is_red, 2] = dark_v[is_red]
+        hsv[:62, :, :] = cap_band
+        out = cv2.cvtColor(cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR), cv2.COLOR_BGR2RGB)
+    return out
+
+
+def _make_zero_sugar_variant(rgb: np.ndarray) -> np.ndarray:
+    """Convert a Classic red-cap white-border bottle into a Zero Sugar black-cap, black-on-red label variant."""
+    out = _make_black_cap_variant(rgb)
+    bgr = cv2.cvtColor(out, cv2.COLOR_RGB2BGR)
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    lbl = hsv[165:, :, :]
+    is_red = ((lbl[:, :, 0] <= 15) | (lbl[:, :, 0] >= 164)) & (lbl[:, :, 1] >= 70) & (lbl[:, :, 2] >= 40)
+    if float(is_red.mean()) > 0.15:
+        # Replace white top border / white script inside label band with solid red or dark ink
+        is_wht = (lbl[:, :, 1] < 75) & (lbl[:, :, 2] > 160)
+        # Upper edge stripe -> solid Zero Sugar red
+        upper_h = min(22, lbl.shape[0])
+        lbl_u = lbl[:upper_h, :, :]
+        wht_u = (lbl_u[:, :, 1] < 75) & (lbl_u[:, :, 2] > 160)
+        lbl_u[wht_u, 0] = 178
+        lbl_u[wht_u, 1] = 225
+        lbl_u[wht_u, 2] = 185
+        lbl[:upper_h, :, :] = lbl_u
+        # Inner script / graphics -> dark black/charcoal ink
+        lbl_m = lbl[upper_h:, :, :]
+        wht_m = (lbl_m[:, :, 1] < 75) & (lbl_m[:, :, 2] > 160)
+        lbl_m[wht_m, 0] = 0
+        lbl_m[wht_m, 1] = 15
+        lbl_m[wht_m, 2] = 32
+        lbl[upper_h:, :, :] = lbl_m
+        hsv[165:, :, :] = lbl
+        out = cv2.cvtColor(cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR), cv2.COLOR_BGR2RGB)
+    return out
+
+
+def _make_isolated_single_bottle(rgb: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Isolate the center bottle on a plain light studio backdrop (simulating single-bottle uploads)."""
+    h, w = rgb.shape[:2]
+    # Estimate clean background color from upper gap next to center neck
+    gap = rgb[10:70, 95:120]
+    bg_base = np.median(gap.reshape(-1, 3), axis=0).astype(np.float32) if gap.size else np.array([210, 208, 200], dtype=np.float32)
+    bg_shift = rng.uniform(-18, 18, size=3).astype(np.float32)
+    bg = np.clip(bg_base + bg_shift, 150, 240).astype(np.uint8)
+    out = np.full_like(rgb, bg)
+    # Keep center bottle slice (handles typical center conveyor framing)
+    out[:, 116:236] = rgb[:, 116:236]
+    return out
+
+
+def _make_full_height_variant(rgb: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Simulate a full-height single bottle (e.g. 1L/1.5L) with dark cola visible below the label."""
+    iso = _make_isolated_single_bottle(rgb, rng)
+    h, w = iso.shape[:2]
+    # Scale down horizontally/vertically slightly to fit cap + shoulder + label + lower cola body
+    scale_y = float(rng.uniform(0.64, 0.76))
+    scale_x = float(rng.uniform(0.76, 0.90))
+    new_h = int(round(h * scale_y))
+    new_w = int(round(w * scale_x))
+    small = cv2.resize(iso, (new_w, new_h), interpolation=cv2.INTER_AREA)
+
+    bg_col = tuple(int(c) for c in np.median(iso[10:60, 15:45].reshape(-1, 3), axis=0))
+    canvas = np.full_like(iso, bg_col)
+    x_off = (w - new_w) // 2
+    y_off = int(rng.integers(2, 12))
+    paste_h = min(h - y_off, new_h)
+    canvas[y_off : y_off + paste_h, x_off : x_off + new_w] = small[:paste_h, :]
+
+    # Extend realistic dark cola liquid cylinder below the label down to bottom of frame
+    body_y0 = y_off + paste_h
+    if body_y0 < h:
+        half_bw = int(round(52 * scale_x))
+        cx = w // 2
+        for y in range(body_y0, h):
+            # Subtle bottle waist taper near middle-bottom
+            t = (y - body_y0) / max(1.0, float(h - body_y0))
+            bw = int(round(half_bw * (1.0 - 0.12 * np.sin(np.pi * t))))
+            cola_val = int(rng.integers(22, 46))
+            canvas[y, max(0, cx - bw) : min(w, cx + bw)] = (cola_val + 8, cola_val + 2, cola_val)
+            # Subtle specular highlight stripe on left side of plastic bottle
+            hx = cx - int(bw * 0.65)
+            if 0 <= hx < w - 3:
+                canvas[y, hx : hx + 3] = (min(255, cola_val + 55), min(255, cola_val + 50), min(255, cola_val + 45))
+    return canvas
+
+
+def _augment_positive(rgb: np.ndarray, folder: str, rng: np.random.Generator) -> List[np.ndarray]:
+    """Generate realistic, defect-preserving augmentations for training positives (including Zero Sugar & black caps)."""
     out = [rgb]
     h, w = rgb.shape[:2]
 
@@ -128,6 +227,37 @@ def _augment_positive(rgb: np.ndarray, rng: np.random.Generator) -> List[np.ndar
     noise = rng.normal(0, 5.0, rgb.shape).astype(np.float32)
     out.append(np.clip(rgb.astype(np.float32) + noise, 0, 255).astype(np.uint8))
 
+    # Black-cap & Zero Sugar variants (only for bottles that have a cap)
+    if folder != "6-CapMissing":
+        blk = _make_black_cap_variant(rgb)
+        out.append(blk)
+        if folder not in ("3-NoLabel", "4-NoLabelPrint"):
+            zs = _make_zero_sugar_variant(rgb)
+            out.append(zs)
+            # Isolated single bottle + full-height Zero Sugar framing (like 1L smartphone photos)
+            out.append(_make_isolated_single_bottle(rgb, rng))
+            out.append(_make_isolated_single_bottle(zs, rng))
+            out.append(_make_full_height_variant(zs, rng))
+            out.append(_make_full_height_variant(blk, rng))
+            # Mild exposure shift on full-height Zero Sugar
+            out.append(np.clip(_make_full_height_variant(zs, rng).astype(np.float32) * float(rng.uniform(0.85, 1.15)), 0, 255).astype(np.uint8))
+        else:
+            out.append(_make_isolated_single_bottle(blk, rng))
+
+    return out
+
+
+def _augment_negative(rgb: np.ndarray, rng: np.random.Generator) -> List[np.ndarray]:
+    """Generate brightness/shift/noise augmentations for real MissingBottle negatives."""
+    out = [rgb]
+    h, w = rgb.shape[:2]
+    for alpha in (0.82, 0.90, 1.10, 1.18):
+        out.append(np.clip(rgb.astype(np.float32) * alpha, 0, 255).astype(np.uint8))
+    for dx, dy in [(-6, 0), (6, 0), (0, -5), (0, 5)]:
+        M = np.float32([[1, 0, dx], [0, 1, dy]])
+        out.append(cv2.warpAffine(rgb, M, (w, h), borderMode=cv2.BORDER_REFLECT))
+    noise = rng.normal(0, 5.0, rgb.shape).astype(np.float32)
+    out.append(np.clip(rgb.astype(np.float32) + noise, 0, 255).astype(np.uint8))
     return out
 
 
@@ -215,18 +345,24 @@ def _generate_synthetic_negatives(
                 cv2.circle(img, c_pt, int(rng.integers(18, 42)), col, -1)
         samples.append((img, "food_ad_poster"))
 
-    # 4. Different bottle types (blue water bottle, green glass bottle, clear bottle)
+    # 4. Different bottle types (blue water bottle, green glass bottle, clear bottle, black-cap non-Coke bottles)
     for i in range(n_other_bottle):
         bg_val = int(rng.integers(200, 240))
         img = np.ones((CANONICAL_H, CANONICAL_W, 3), dtype=np.uint8) * bg_val
         cx = int(rng.integers(155, 198))
-        mode = i % 3
+        mode = i % 5
         if mode == 0:
             cap_col, body_col, lbl_col = (20, 90, 210), (185, 220, 245), (15, 110, 225)
         elif mode == 1:
             cap_col, body_col, lbl_col = (30, 150, 55), (45, 130, 65), (30, 165, 70)
-        else:
+        elif mode == 2:
             cap_col, body_col, lbl_col = (25, 160, 175), (210, 230, 235), (40, 170, 190)
+        elif mode == 3:
+            # Black-cap blue water bottle (hard negative: black cap must NOT imply Coca-Cola)
+            cap_col, body_col, lbl_col = (28, 28, 30), (185, 220, 245), (15, 110, 225)
+        else:
+            # Black-cap green/clear bottle (hard negative)
+            cap_col, body_col, lbl_col = (26, 26, 28), (55, 135, 75), (35, 155, 75)
 
         cv2.rectangle(img, (cx - 24, 6), (cx + 24, 48), cap_col, -1)
         cv2.rectangle(img, (cx - 20, 48), (cx + 20, 82), body_col, -1)
@@ -248,6 +384,7 @@ def build_split_arrays(
     synth_negs: List[Tuple[np.ndarray, str]],
     augment: bool,
     seed: int,
+    include_eval_variants: bool = False,
 ) -> Tuple[np.ndarray, np.ndarray, List[str]]:
     """Extract feature matrices X, labels y, and source descriptions."""
     rng = np.random.default_rng(seed)
@@ -256,20 +393,32 @@ def build_split_arrays(
     for r in pos_recs:
         bgr = cv2.imread(r["path"])
         rgb = prepare_canonical_image(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
-        imgs = _augment_positive(rgb, rng) if augment else [rgb]
+        if augment:
+            imgs = _augment_positive(rgb, r["folder"], rng)
+        elif include_eval_variants and r["folder"] not in ("6-CapMissing", "3-NoLabel", "4-NoLabelPrint"):
+            zs = _make_zero_sugar_variant(rgb)
+            imgs = [
+                rgb,
+                _make_black_cap_variant(rgb),
+                zs,
+                _make_isolated_single_bottle(zs, rng),
+                _make_full_height_variant(zs, rng),
+            ]
+        else:
+            imgs = [rgb]
         for idx, im in enumerate(imgs):
             X_list.append(extract_presence_features(im))
             y_list.append(1)
-            meta.append(f"{r['folder']}/{os.path.basename(r['path'])}#aug{idx}")
+            meta.append(f"{r['folder']}/{os.path.basename(r['path'])}#v{idx}")
 
     for r in neg_recs:
         bgr = cv2.imread(r["path"])
         rgb = prepare_canonical_image(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
-        imgs = _augment_positive(rgb, rng) if augment else [rgb]
+        imgs = _augment_negative(rgb, rng) if augment else [rgb]
         for idx, im in enumerate(imgs):
             X_list.append(extract_presence_features(im))
             y_list.append(0)
-            meta.append(f"{r['folder']}/{os.path.basename(r['path'])}#aug{idx}")
+            meta.append(f"{r['folder']}/{os.path.basename(r['path'])}#v{idx}")
 
     for idx, (im, tag) in enumerate(synth_negs):
         X_list.append(extract_presence_features(im))
@@ -317,13 +466,13 @@ def main() -> None:
     assert tr_h.isdisjoint(va_h) and tr_h.isdisjoint(te_h) and va_h.isdisjoint(te_h), "Data leakage detected!"
 
     # Independent synthetic negatives per split (disjoint seeds)
-    synth_train = _generate_synthetic_negatives(40, 40, 40, 45, seed=101)
-    synth_val = _generate_synthetic_negatives(15, 15, 15, 18, seed=202)
-    synth_test = _generate_synthetic_negatives(15, 15, 15, 18, seed=303)
+    synth_train = _generate_synthetic_negatives(40, 40, 60, 45, seed=101)
+    synth_val = _generate_synthetic_negatives(15, 15, 25, 18, seed=202)
+    synth_test = _generate_synthetic_negatives(15, 15, 25, 18, seed=303)
 
     X_train, y_train, _ = build_split_arrays(pos_train, neg_train, synth_train, augment=True, seed=11)
-    X_val, y_val, _ = build_split_arrays(pos_val, neg_val, synth_val, augment=False, seed=22)
-    X_test, y_test, meta_test = build_split_arrays(pos_test, neg_test, synth_test, augment=False, seed=33)
+    X_val, y_val, _ = build_split_arrays(pos_val, neg_val, synth_val, augment=False, seed=22, include_eval_variants=True)
+    X_test, y_test, meta_test = build_split_arrays(pos_test, neg_test, synth_test, augment=False, seed=33, include_eval_variants=True)
 
     print(f"Feature arrays: Train={X_train.shape}, Val={X_val.shape}, Test={X_test.shape}")
 
