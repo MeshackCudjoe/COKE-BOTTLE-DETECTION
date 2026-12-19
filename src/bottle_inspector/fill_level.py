@@ -17,6 +17,8 @@ def inspect_fill_level(
     config: FillLevelConfig,
     center_x: Optional[int] = None,
     bg_luminance: Optional[float] = None,
+    label_top_y: Optional[int] = None,
+    full_height: bool = False,
 ) -> SingleFaultResult:
     """
     Inspect the liquid fill level meniscus against nominal tolerances.
@@ -27,16 +29,20 @@ def inspect_fill_level(
     gray = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2GRAY)
     h, w = gray.shape
 
+    eff_width = 90 if full_height else config.width
     if center_x is not None:
-        col_start = max(0, min(w - config.width, int(center_x) - config.width // 2))
-        col_end = min(w, col_start + config.width)
+        col_start = max(0, min(w - eff_width, int(center_x) - eff_width // 2))
+        col_end = min(w, col_start + eff_width)
     else:
         x_start = int(np.ceil(config.x_offset_ratio * w))
         col_start = max(0, x_start - 1)
-        col_end = min(w, x_start + config.width)
+        col_end = min(w, x_start + eff_width)
 
     row_start = max(0, config.y_start - 1)
-    row_end = min(h, config.y_start + config.height)
+    if full_height and label_top_y is not None and label_top_y > row_start + 15:
+        row_end = min(h, int(label_top_y))
+    else:
+        row_end = min(h, config.y_start + config.height)
 
     cropped = gray[row_start:row_end, col_start:col_end]
 
@@ -47,12 +53,15 @@ def inspect_fill_level(
 
     dark_pixel_count = float(np.sum(cropped <= eff_dark_max))
 
-    if dark_pixel_count < config.underfilled_threshold:
+    under_thr = 1200 if full_height else config.underfilled_threshold
+    over_thr = 4500 if full_height else config.overfilled_threshold
+
+    if dark_pixel_count < under_thr:
         is_fault = True
         status = FaultStatus.FAIL
         message = "Under-filled"
         fault_name = "Under-Filled"
-    elif dark_pixel_count > config.overfilled_threshold:
+    elif dark_pixel_count > over_thr:
         is_fault = True
         status = FaultStatus.FAIL
         message = "Over-filled"
@@ -76,7 +85,7 @@ def inspect_fill_level(
         status=status,
         metric_name="dark_pixel_count_le150",
         metric_value=dark_pixel_count,
-        threshold=(config.underfilled_threshold, config.overfilled_threshold),
+        threshold=(under_thr, over_thr),
         message=message,
         roi=roi,
     )

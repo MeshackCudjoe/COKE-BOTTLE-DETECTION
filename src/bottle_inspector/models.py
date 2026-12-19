@@ -55,6 +55,8 @@ class BottleDetectionResult:
     bottle_bbox: Optional[BoundingBox] = None
     center_x: int = 176
     label_top_y: int = 170
+    label_bottom_y: int = 288
+    is_full_height: bool = False
     bg_luminance: float = 225.0
     sharpness_lap_var: float = 0.0
     diagnostics: Dict[str, float] = field(default_factory=dict)

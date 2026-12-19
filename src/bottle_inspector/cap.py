@@ -17,6 +17,7 @@ def inspect_cap(
     config: CapConfig,
     center_x: Optional[int] = None,
     bg_luminance: Optional[float] = None,
+    full_height: bool = False,
 ) -> SingleFaultResult:
     """
     Inspect the top closure neck of the bottle for a missing cap.
@@ -29,7 +30,8 @@ def inspect_cap(
     h, w = gray.shape
 
     window_y = int(np.ceil(config.height_ratio * h))
-    window_x = int(np.ceil(config.width_ratio * w))
+    ref_window_x = int(np.ceil(config.width_ratio * w))
+    window_x = int(np.ceil(0.24 * w)) if full_height else ref_window_x
 
     if center_x is not None:
         col_start = max(0, min(w - window_x, int(center_x) - window_x // 2))
@@ -56,7 +58,12 @@ def inspect_cap(
         bg_lum = float(bg_luminance)
 
     norm_scale = float(np.clip(225.0 / max(60.0, bg_lum), 0.72, 1.35))
-    intensity_sum = raw_sum * norm_scale
+    if full_height and cap_region.size > 0:
+        # Scale mean intensity to canonical 0.5L cap window area so threshold remains uniform
+        ref_area = float(ref_window_x * max(1, row_end - row_start))
+        intensity_sum = float(np.mean(cap_region, dtype=np.float64)) * ref_area * norm_scale
+    else:
+        intensity_sum = raw_sum * norm_scale
 
     is_missing = intensity_sum > config.threshold_intensity_sum
     status = FaultStatus.FAIL if is_missing else FaultStatus.PASS

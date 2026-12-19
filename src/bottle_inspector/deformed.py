@@ -97,6 +97,8 @@ def extract_deform_geometry(
     config: DeformedConfig,
     center_x: Optional[int] = None,
     bg_luminance: Optional[float] = None,
+    label_top_y: Optional[int] = None,
+    is_full_height: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """
     Extract comprehensive shoulder + full-body geometric features for a bottle centered at `center_x`.
@@ -152,13 +154,13 @@ def extract_deform_geometry(
     # Full-body contour / seam profile analysis (y = 140..258 torso + y = 10..48 neck)
     bgr = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2BGR)
     gray = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
 
     ug = gray[5:110, :]
     bg_lab = np.median(lab[5:110, :][ug >= np.percentile(ug, 80)], axis=0)
     dist_sq = np.sum((lab - bg_lab[None, None, :]) ** 2, axis=2)
     sx = np.abs(cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3))
-    fg_raw = ((dist_sq > 420.0) | (sx > 24.0)).astype(np.uint8)
 
     # Neck center x in y=[10..48] (confined to neck cylinder above shoulders)
     nx0, nx1 = max(0, cx - 42), min(w, cx + 42)
@@ -174,24 +176,39 @@ def extract_deform_geometry(
     rm0, rm1 = min(w - 1, cx + 110), min(w, cx + 135)
     left_open = float(dist_sq[135:255, lm0:lm1].mean()) < 420.0 if (lm1 - lm0 >= 10) else False
     right_open = float(dist_sq[135:255, rm0:rm1].mean()) < 420.0 if (rm1 - rm0 >= 10) else False
-    outer_bg_mode = left_open and right_open
+    full_height_mode = bool(is_full_height) if is_full_height is not None else (
+        (left_open and right_open) and (label_top_y is not None and label_top_y < 150)
+    )
+    outer_bg_mode = (left_open and right_open) or full_height_mode
 
     if outer_bg_mode:
-        # Remove small outer background specks, close across white Coca-Cola label ribbon,
-        # and extract the single main connected bottle silhouette overlapping `c_scan`.
+        # Use chromatic/dark bottle mask (red label + dark cola) with 7x7 opening to ignore thin
+        # background textures/veins and letterbox seam lines, then close across white label script.
         c_scan = int(round(0.5 * (cx + x_neck)))
-        fg_clean = cv2.morphologyEx(fg_raw, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-        fg_clean = cv2.morphologyEx(fg_clean, cv2.MORPH_CLOSE, np.ones((9, 25), np.uint8))
+        is_red_b = ((hsv[:, :, 0] <= 14) | (hsv[:, :, 0] >= 165)) & (hsv[:, :, 1] >= 75) & (hsv[:, :, 2] >= 45)
+        dark_v_cutoff = 78 if full_height_mode else 105
+        is_dark_b = (hsv[:, :, 2] < dark_v_cutoff) & (hsv[:, :, 1] < 130)
+        fg_body = (is_red_b | is_dark_b).astype(np.uint8)
+        fg_clean = cv2.morphologyEx(fg_body, cv2.MORPH_OPEN, np.ones((7, 7), np.uint8))
+        close_w = 21 if full_height_mode else 15
+        fg_clean = cv2.morphologyEx(fg_clean, cv2.MORPH_CLOSE, np.ones((9, close_w), np.uint8))
         lbl_fg, num_fg = ndimage.label(fg_clean > 0)
         main_mask = np.zeros_like(fg_clean, dtype=bool)
+        best_comp_area = 0
         for cid in range(1, num_fg + 1):
             comp = lbl_fg == cid
-            if np.sum(comp) >= 1500 and np.any(comp[80:220, max(0, c_scan - 30) : min(w, c_scan + 30)]):
-                main_mask |= comp
+            comp_area = int(np.sum(comp))
+            if comp_area >= 1200 and np.any(comp[80:220, max(0, c_scan - 30) : min(w, c_scan + 30)]):
+                if comp_area > best_comp_area:
+                    main_mask = comp
+                    best_comp_area = comp_area
 
+        y_scan_a = max(int(label_top_y), 100) if (full_height_mode and label_top_y is not None) else 140
+        y_scan_b = min(255, y_scan_a + 80) if full_height_mode else 260
         xls, xrs, ys = [], [], []
-        w0, w1 = max(0, c_scan - 125), min(w, c_scan + 125)
-        for y in range(140, 260, 5):
+        half_w = 90 if full_height_mode else 125
+        w0, w1 = max(0, c_scan - half_w), min(w, c_scan + half_w)
+        for y in range(y_scan_a, y_scan_b, 5):
             row = main_mask[y : y + 5, :].mean(axis=0) > 0.35
             xs = np.where(row[w0:w1])[0] + w0
             if len(xs) >= 35:
@@ -283,6 +300,7 @@ def extract_deform_geometry(
         "sh_sym": sh_sym,
         "hough_res": hough_res,
         "outer_bg_mode": outer_bg_mode,
+        "full_height_mode": full_height_mode,
         "w_mean": w_mean,
         "w_max": w_max,
         "w_min": w_min,
@@ -311,13 +329,20 @@ def inspect_deformed(
     is_underfilled: bool = False,
     center_x: Optional[int] = None,
     bg_luminance: Optional[float] = None,
+    label_top_y: Optional[int] = None,
+    is_full_height: Optional[bool] = None,
 ) -> SingleFaultResult:
     """
     Inspect bottle shoulders and body sidewalls for physical deformation, swelling,
     bending, uneven walls, asymmetry, or neck-to-body misalignment.
     """
     geom = extract_deform_geometry(
-        image_rgb, config, center_x=center_x, bg_luminance=bg_luminance
+        image_rgb,
+        config,
+        center_x=center_x,
+        bg_luminance=bg_luminance,
+        label_top_y=label_top_y,
+        is_full_height=is_full_height,
     )
     roi = geom["roi"]
     ratio = geom["ratio"]
@@ -326,18 +351,19 @@ def inspect_deformed(
     # Check clear outer body deformations on isolated single bottles even if underfilled;
     # otherwise preserve underfilled uncertainty rule (meniscus absent in neck).
     outer_bg = geom["outer_bg_mode"]
+    full_height = geom["full_height_mode"]
 
     reasons = []
     uncertain_reasons = []
 
     if outer_bg:
         # Isolated bottle full-body geometry checks
-        if geom["w_max"] > 136.0 or geom["w_mean"] > 131.0:
+        if geom["w_max"] > 136.0 or geom["w_mean"] > 131.0 or (geom["w_mean"] > 0 and geom["w_max"] / geom["w_mean"] > 1.18):
             reasons.append(f"swollen body width ({geom['w_max']:.0f}px)")
         elif geom["w_max"] > 128.0 or geom["w_mean"] > 125.5:
             uncertain_reasons.append(f"borderline body width ({geom['w_max']:.0f}px)")
 
-        if geom["w_min"] > 0 and geom["w_min"] < 94.0:
+        if geom["w_min"] > 0 and ((geom["w_mean"] >= 105.0 and geom["w_min"] < 94.0) or (geom["w_min"] < geom["w_mean"] * 0.80)):
             reasons.append(f"pinched/crushed body ({geom['w_min']:.0f}px)")
 
         if geom["wall_dev"] > 4.5:
@@ -360,7 +386,7 @@ def inspect_deformed(
         elif geom["nb_off"] > 9.5:
             uncertain_reasons.append(f"borderline neck alignment ({geom['nb_off']:.1f}px)")
 
-        if area > 0 and geom["sh_sym"] < 0.74:
+        if not full_height and area > 0 and geom["sh_sym"] < 0.74:
             reasons.append(f"asymmetric shoulder contour (sym={geom['sh_sym']:.2f})")
 
     if is_underfilled and not reasons:
@@ -392,37 +418,36 @@ def inspect_deformed(
         if area > 0 and geom["sh_sym"] < 0.71:
             reasons.append(f"asymmetric shoulder contour (sym={geom['sh_sym']:.2f})")
 
-    # Shoulder-liquid morphology & Hough check (MATLAB heritage + isolated normalization)
+    # Shoulder-liquid morphology & Hough check (MATLAB heritage + isolated normalization).
+    # Skip on full-height bottles where the label sits inside y=60..175 and overlaps the meniscus ROI.
     shoulder_deformed = False
-    eff_normal_ratio_min = (
-        min(config.normal_ratio_min, 2.85) if outer_bg else config.normal_ratio_min
-    )
-    if (config.deformed_ratio_min < ratio < config.deformed_ratio_max) and (area < config.deformed_area_max):
-        shoulder_deformed = True
-        reasons.append(f"compressed liquid area ({area}px)")
-    elif (eff_normal_ratio_min < ratio < config.normal_ratio_max) and (area > config.normal_area_min):
-        shoulder_deformed = False
-    else:
-        if outer_bg and area > 3700 and ratio >= 2.75 and geom["sh_sym"] >= 0.78:
-            # Isolated single bottles have slightly steeper lower-shoulder liquid edges without neighbors;
-            # full-body contour checks above govern swollen/bent/wavy/asym detection in this mode.
-            if ratio < eff_normal_ratio_min:
-                uncertain_reasons.append(f"borderline shoulder ratio ({ratio:.2f})")
-        elif geom["hough_res"] == 1:
+    if not full_height:
+        eff_normal_ratio_min = (
+            min(config.normal_ratio_min, 2.85) if outer_bg else config.normal_ratio_min
+        )
+        if (config.deformed_ratio_min < ratio < config.deformed_ratio_max) and (area < config.deformed_area_max):
             shoulder_deformed = True
-            reasons.append("abnormal shoulder Hough angle")
-        elif geom["hough_res"] == -1 and not reasons:
-            # Ambiguous fallback when neither normal aspect ratio nor Hough edges confirmed
-            uncertain_reasons.append("shoulder Hough lines inconclusive")
+            reasons.append(f"compressed liquid area ({area}px)")
+        elif (eff_normal_ratio_min < ratio < config.normal_ratio_max) and (area > config.normal_area_min):
+            shoulder_deformed = False
+        else:
+            if outer_bg and area > 3700 and ratio >= 2.75 and geom["sh_sym"] >= 0.78:
+                if ratio < eff_normal_ratio_min:
+                    uncertain_reasons.append(f"borderline shoulder ratio ({ratio:.2f})")
+            elif geom["hough_res"] == 1:
+                shoulder_deformed = True
+                reasons.append("abnormal shoulder Hough angle")
+            elif geom["hough_res"] == -1 and not reasons:
+                uncertain_reasons.append("shoulder Hough lines inconclusive")
 
-    # Optional trained deformation ML model confirmation
-    model = _get_deform_model()
-    if model is not None and not reasons:
-        prob_def = float(model.predict_proba(geom["feature_vector"].reshape(1, -1))[0, 1])
-        if prob_def >= 0.72:
-            reasons.append(f"shape classifier anomaly ({prob_def:.0%})")
-        elif prob_def >= 0.48:
-            uncertain_reasons.append(f"borderline shape score ({prob_def:.0%})")
+        # Optional trained deformation ML model confirmation (calibrated on 0.5L shoulder+body features)
+        model = _get_deform_model()
+        if model is not None and not reasons:
+            prob_def = float(model.predict_proba(geom["feature_vector"].reshape(1, -1))[0, 1])
+            if prob_def >= 0.72:
+                reasons.append(f"shape classifier anomaly ({prob_def:.0%})")
+            elif prob_def >= 0.48:
+                uncertain_reasons.append(f"borderline shape score ({prob_def:.0%})")
 
     if reasons or shoulder_deformed:
         is_deformed = True

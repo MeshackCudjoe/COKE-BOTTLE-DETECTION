@@ -135,10 +135,18 @@ def _analyze_candidate_at_cx(
     else:
         sym_iou = 0.0
 
-    # Coca-Cola chromatic cues (HSV)
+    # Coca-Cola chromatic cues (HSV) — supports Classic (red cap, white-border red label)
+    # and Zero Sugar / variant bottles (black cap, solid red label with black print)
     is_red = ((hsv[:, :, 0] <= 14) | (hsv[:, :, 0] >= 165)) & (hsv[:, :, 1] >= 75) & (hsv[:, :, 2] >= 45)
     red_cap_ratio = float(is_red[0:55, nx0:nx1].mean())
-    red_label_ratio = float(is_red[150:280, x0:x1].mean())
+    is_black_cap = (hsv[:, :, 2] < 75) & (hsv[:, :, 1] < 110)
+    black_cap_ratio = float(is_black_cap[0:55, nx0:nx1].mean())
+    # Take max over lower (cropped 0.5L: y=150..280) and mid (full-height 1L: y=100..220) windows
+    # so neither framing dilutes the red label ratio across empty/dark regions.
+    red_label_ratio = max(
+        float(is_red[150:280, x0:x1].mean()),
+        float(is_red[100:220, x0:x1].mean()),
+    )
 
     # Check red background saturation in the upper flanking margins (poster red vs cap red)
     flank_red_ratio = 0.5 * (
@@ -167,13 +175,27 @@ def _analyze_candidate_at_cx(
     mean_luminance = float(np.mean(gray_f))
     lap_var = float(cv2.Laplacian(center_patch, cv2.CV_64F).var())
 
-    # Label top anchor
+    # Label top anchor (check standard y=130..235 first, and allow higher y=100..135
+    # only when a sustained red label band starts above y=135, e.g. full-height 1L bottles)
     lx0, lx1 = max(0, cx - 42), min(w_img, cx + 42)
     red_row = is_red[130:235, lx0:lx1].mean(axis=1)
     white_row = is_white[130:235, lx0:lx1].mean(axis=1)
     lbl_candidates = np.where((red_row > 0.38) | (white_row > 0.55))[0]
     label_top_y = int(lbl_candidates[0] + 130) if len(lbl_candidates) > 0 else 170
     label_top_y = int(np.clip(label_top_y, 135, 205))
+    label_bottom_y = h_img
+    is_full_height = False
+    rr_high = is_red[100:135, lx0:lx1].mean(axis=1)
+    hi_cand = np.where(rr_high > 0.45)[0]
+    if len(hi_cand) > 0:
+        hi_y = int(100 + hi_cand[0])
+        if float(is_red[hi_y : min(h_img, hi_y + 35), lx0:lx1].mean()) > 0.45:
+            label_top_y = hi_y
+            red_span = np.where(is_red[hi_y:h_img, lx0:lx1].mean(axis=1) > 0.30)[0]
+            if len(red_span) > 0:
+                label_bottom_y = int(hi_y + red_span[-1])
+                if label_bottom_y < 225:
+                    is_full_height = True
 
     # 4x4 spatial foreground grid
     fg_crop = fg[8:280, x0:x1]
@@ -193,6 +215,7 @@ def _analyze_candidate_at_cx(
             body_edge,
             sym_iou,
             red_cap_ratio,
+            black_cap_ratio,
             red_label_ratio,
             dark_cola_ratio,
             white_label_ratio,
@@ -224,6 +247,7 @@ def _analyze_candidate_at_cx(
         "body_edge": body_edge,
         "sym_iou": sym_iou,
         "red_cap_ratio": red_cap_ratio,
+        "black_cap_ratio": black_cap_ratio,
         "red_label_ratio": red_label_ratio,
         "flank_red_ratio": flank_red_ratio,
         "dark_cola_ratio": dark_cola_ratio,
@@ -238,6 +262,8 @@ def _analyze_candidate_at_cx(
     return {
         "cx": cx,
         "label_top_y": label_top_y,
+        "label_bottom_y": label_bottom_y,
+        "is_full_height": is_full_height,
         "bg_luminance": bg_lum,
         "bottle_bbox": bottle_bbox,
         "feature_vector": feature_vector,
@@ -342,7 +368,7 @@ def find_bottle_candidate_centers(
 
 
 def extract_presence_features(canonical_rgb: np.ndarray) -> np.ndarray:
-    """Extract the 36-D presence classification feature vector from a canonical 352x288 RGB image."""
+    """Extract the 37-D presence classification feature vector from a canonical 352x288 RGB image."""
     return localize_center_bottle(canonical_rgb)["feature_vector"]
 
 
@@ -369,6 +395,8 @@ class BottlePresenceDetector:
 
         cx = loc["cx"]
         label_top_y = loc["label_top_y"]
+        label_bottom_y = loc["label_bottom_y"]
+        is_full_height = loc["is_full_height"]
         bg_lum = loc["bg_luminance"]
         bottle_bbox = loc["bottle_bbox"]
         lap_var = d["lap_var"]
@@ -423,7 +451,8 @@ class BottlePresenceDetector:
             )
 
         # 4. Non-Coca-Cola chromatic object / different bottle type check
-        coke_chromatic_score = d["red_cap_ratio"] + d["red_label_ratio"] + d["dark_cola_ratio"]
+        cap_cue_ratio = max(d["red_cap_ratio"], d["black_cap_ratio"])
+        coke_chromatic_score = cap_cue_ratio + d["red_label_ratio"] + d["dark_cola_ratio"]
         if d["non_coke_hue_ratio"] > 0.16 and (d["red_cap_ratio"] + d["red_label_ratio"]) < 0.12:
             return BottleDetectionResult(
                 status=BottleDetectionStatus.NO_BOTTLE,
@@ -454,6 +483,7 @@ class BottlePresenceDetector:
             )
 
         # 6. Label-independent Coca-Cola substance/closure evidence
+        # Black caps must be paired with red label or dark cola so generic black-capped water bottles are rejected.
         has_coke_cue = (
             d["red_cap_ratio"] > 0.08
             or d["red_label_ratio"] > 0.08
@@ -483,6 +513,8 @@ class BottlePresenceDetector:
                 bottle_bbox=bottle_bbox,
                 center_x=cx,
                 label_top_y=label_top_y,
+                label_bottom_y=label_bottom_y,
+                is_full_height=is_full_height,
                 bg_luminance=bg_lum,
                 sharpness_lap_var=lap_var,
                 diagnostics=d,
@@ -512,6 +544,8 @@ class BottlePresenceDetector:
                 bottle_bbox=bottle_bbox,
                 center_x=cx,
                 label_top_y=label_top_y,
+                label_bottom_y=label_bottom_y,
+                is_full_height=is_full_height,
                 bg_luminance=bg_lum,
                 sharpness_lap_var=lap_var,
                 diagnostics=d,
@@ -525,6 +559,8 @@ class BottlePresenceDetector:
                 bottle_bbox=bottle_bbox,
                 center_x=cx,
                 label_top_y=label_top_y,
+                label_bottom_y=label_bottom_y,
+                is_full_height=is_full_height,
                 bg_luminance=bg_lum,
                 sharpness_lap_var=lap_var,
                 diagnostics=d,
